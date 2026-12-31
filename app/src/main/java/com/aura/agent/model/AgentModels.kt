@@ -13,6 +13,15 @@ enum class AgentState(val label: String) {
     ERROR("கவனம்")
 }
 
+enum class AvatarEmotion(val label: String, val emoji: String) {
+    NEUTRAL("இயல்பு", "😌"),
+    HAPPY("மகிழ்ச்சி", "😊"),
+    LAUGHING("சிரிப்பு", "😄"),
+    THINKING("சிந்தனை", "🤔"),
+    SURPRISED("ஆச்சரியம்", "😮"),
+    SERIOUS("கவனம் / ஆலோசனை", "🧐")
+}
+
 enum class MessageSender {
     USER,
     VEERA,
@@ -28,6 +37,12 @@ enum class VoiceLanguage(val code: String, val label: String, val shortLabel: St
 enum class AvatarStyle(val label: String) {
     PHOTOREALISTIC("மனித அவதார்"),
     HOLOGRAM("ஹாலோகிராம்")
+}
+
+enum class AiBrainPriority(val label: String) {
+    LOCAL_GEMMA_FIRST("போன் Gemma (Offline)"),
+    CLOUD_FIRST("Cloud AI (Gemma 4 / Gemini)"),
+    OLLAMA_FIRST("Ollama Server")
 }
 
 enum class CloudAiModel(val id: String, val label: String) {
@@ -75,6 +90,7 @@ data class ChatMessage(
     val timestamp: Long = System.currentTimeMillis(),
     val badge: String? = null,
     val reasoningTrace: String? = null,
+    val emotion: AvatarEmotion? = null,
     val searchResults: List<SearchResultItem> = emptyList(),
     val actionHint: String? = null
 )
@@ -107,7 +123,11 @@ data class AgentSettings(
     val voiceLanguage: VoiceLanguage = VoiceLanguage.TAMIL_IN,
     val avatarStyle: AvatarStyle = AvatarStyle.PHOTOREALISTIC,
     val referencePhotoPath: String? = null,
+    val museTalkServerUrl: String = "",
+    val museTalkApiKey: String = "",
     val selectedLocalVoiceName: String? = null,
+    val brainPriority: AiBrainPriority = AiBrainPriority.LOCAL_GEMMA_FIRST,
+    val localGemmaPath: String? = null,
     val geminiApiKey: String = "",
     val cloudModel: CloudAiModel = CloudAiModel.GEMMA_4_26B,
     val useGeminiTts: Boolean = false,

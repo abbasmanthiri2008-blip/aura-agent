@@ -85,6 +85,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aura.agent.model.ActiveTab
 import com.aura.agent.model.AgentState
+import com.aura.agent.model.AvatarEmotion
 import com.aura.agent.model.AvatarStyle
 import com.aura.agent.model.ChatMessage
 import com.aura.agent.model.MessageSender
@@ -99,11 +100,11 @@ import java.util.Locale
 
 private val QuickChips = listOf(
     "வணக்கம்",
+    "ஒரு சிரிப்பு ஜோக் சொல்",
     "இன்றைய செய்தி",
     "Chennai weather",
     "வீடியோ ஐடியா கொடு",
     "Open WhatsApp",
-    "Flashlight on",
     "Battery level"
 )
 
@@ -114,6 +115,7 @@ fun AuraScreen(
 ) {
     val activeTab by viewModel.activeTab.collectAsState()
     val state by viewModel.agentState.collectAsState()
+    val currentEmotion by viewModel.currentEmotion.collectAsState()
     val audioLevel by viewModel.audioLevel.collectAsState()
     val partialTranscript by viewModel.partialTranscript.collectAsState()
     val isListening by viewModel.isListening.collectAsState()
@@ -133,13 +135,22 @@ fun AuraScreen(
     val pendingSecurity by viewModel.pendingSecurityAction.collectAsState()
     val geminiStatus by viewModel.geminiStatus.collectAsState()
     val ollamaStatus by viewModel.ollamaStatus.collectAsState()
+    val museTalkStatus by viewModel.museTalkStatus.collectAsState()
     val availableLocalVoices by viewModel.availableLocalVoices.collectAsState()
+
+    val localGemmaStatus by viewModel.localGemmaStatus.collectAsState()
+    val localGemmaProgress by viewModel.localGemmaProgress.collectAsState()
+    val isDownloadingGemma by viewModel.isDownloadingGemma.collectAsState()
+    val isLocalGemmaLoaded by viewModel.isLocalGemmaLoaded.collectAsState()
+    val localGemmaSizeMb by viewModel.localGemmaSizeMb.collectAsState()
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) viewModel.saveReferencePhoto(uri)
-    }
+    ) { uri -> if (uri != null) viewModel.saveReferencePhoto(uri) }
+
+    val modelFilePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri -> if (uri != null) viewModel.importLocalGemmaUri(uri) }
 
     val bgBrush = Brush.verticalGradient(
         colors = listOf(Color(0xFF07152E), Color(0xFF040916), Color(0xFF02040B))
@@ -153,46 +164,18 @@ fun AuraScreen(
                 tonalElevation = 0.dp,
                 modifier = Modifier.navigationBarsPadding()
             ) {
-                NavigationBarItem(
-                    selected = activeTab == ActiveTab.CALL,
-                    onClick = { viewModel.selectTab(ActiveTab.CALL) },
-                    icon = { Icon(Icons.Rounded.Videocam, contentDescription = "Call") },
-                    label = { Text("Call") },
-                    colors = navItemColors()
-                )
-                NavigationBarItem(
-                    selected = activeTab == ActiveTab.CHAT,
-                    onClick = { viewModel.selectTab(ActiveTab.CHAT) },
-                    icon = { Icon(Icons.Rounded.ChatBubble, contentDescription = "Chat") },
-                    label = { Text("Chat") },
-                    colors = navItemColors()
-                )
-                NavigationBarItem(
-                    selected = activeTab == ActiveTab.APPS,
-                    onClick = { viewModel.selectTab(ActiveTab.APPS) },
-                    icon = { Icon(Icons.Rounded.Apps, contentDescription = "Apps") },
-                    label = { Text("Apps") },
-                    colors = navItemColors()
-                )
-                NavigationBarItem(
-                    selected = activeTab == ActiveTab.SETTINGS,
-                    onClick = { viewModel.selectTab(ActiveTab.SETTINGS) },
-                    icon = { Icon(Icons.Rounded.Settings, contentDescription = "Control") },
-                    label = { Text("Control") },
-                    colors = navItemColors()
-                )
+                NavigationBarItem(selected = activeTab == ActiveTab.CALL, onClick = { viewModel.selectTab(ActiveTab.CALL) }, icon = { Icon(Icons.Rounded.Videocam, null) }, label = { Text("Call") }, colors = navItemColors())
+                NavigationBarItem(selected = activeTab == ActiveTab.CHAT, onClick = { viewModel.selectTab(ActiveTab.CHAT) }, icon = { Icon(Icons.Rounded.ChatBubble, null) }, label = { Text("Chat") }, colors = navItemColors())
+                NavigationBarItem(selected = activeTab == ActiveTab.APPS, onClick = { viewModel.selectTab(ActiveTab.APPS) }, icon = { Icon(Icons.Rounded.Apps, null) }, label = { Text("Apps") }, colors = navItemColors())
+                NavigationBarItem(selected = activeTab == ActiveTab.SETTINGS, onClick = { viewModel.selectTab(ActiveTab.SETTINGS) }, icon = { Icon(Icons.Rounded.Settings, null) }, label = { Text("Control") }, colors = navItemColors())
             }
         }
     ) { paddingValues ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(bgBrush)
-                .padding(paddingValues)
-        ) {
+        Box(modifier = Modifier.fillMaxSize().background(bgBrush).padding(paddingValues)) {
             when (activeTab) {
                 ActiveTab.CALL -> DedicatedVideoCallScreen(
                     state = state,
+                    emotion = currentEmotion,
                     avatarStyle = settings.avatarStyle,
                     referencePhotoPath = settings.referencePhotoPath,
                     audioLevel = audioLevel,
@@ -205,7 +188,7 @@ fun AuraScreen(
                     hasCameraPermission = permissions.camera,
                     hasMicPermission = permissions.microphone,
                     languageLabel = settings.voiceLanguage.shortLabel,
-                    modelLabel = settings.cloudModel.label,
+                    brainLabel = if (isLocalGemmaLoaded) "Gemma 3 Local" else settings.cloudModel.label,
                     callSeconds = callSeconds,
                     veeraCaption = veeraCaption,
                     isOnline = isOnline,
@@ -214,14 +197,8 @@ fun AuraScreen(
                         else if (!permissions.microphone) onRequestPermissions()
                         else viewModel.startCall()
                     },
-                    onToggleMic = {
-                        if (!permissions.microphone) onRequestPermissions()
-                        else viewModel.toggleMicMute()
-                    },
-                    onToggleCamera = {
-                        if (!permissions.camera) onRequestPermissions()
-                        else viewModel.toggleCamera()
-                    },
+                    onToggleMic = { if (!permissions.microphone) onRequestPermissions() else viewModel.toggleMicMute() },
+                    onToggleCamera = { if (!permissions.camera) onRequestPermissions() else viewModel.toggleCamera() },
                     onToggleSpeaker = { viewModel.toggleSpeaker() },
                     onJumpToChat = { viewModel.selectTab(ActiveTab.CHAT) },
                     onCycleLanguage = { viewModel.cycleLanguage() },
@@ -239,28 +216,21 @@ fun AuraScreen(
 
                 ActiveTab.CHAT -> DedicatedChatScreen(
                     state = state,
-                    activeModelLabel = if (settings.geminiApiKey.isNotBlank()) settings.cloudModel.label else "Ollama: ${settings.ollamaModel}",
+                    activeModelLabel = if (isLocalGemmaLoaded) "Offline Gemma 3 1B" else settings.cloudModel.label,
                     messages = messages,
                     inputText = inputText,
                     isListening = isListening,
                     hasMicPermission = permissions.microphone,
                     onInputChange = { viewModel.updateInputText(it) },
                     onSend = { viewModel.submitCommand(it) },
-                    onMicClick = {
-                        if (!permissions.microphone) onRequestPermissions()
-                        else viewModel.triggerSingleVoiceTurn()
-                    },
+                    onMicClick = { if (!permissions.microphone) onRequestPermissions() else viewModel.triggerSingleVoiceTurn() },
                     onClear = { viewModel.clearChat() },
                     onActionHint = { viewModel.handleActionHint(it) },
                     onOpenUrl = { viewModel.openExternalUrl(it) }
                 )
 
                 ActiveTab.APPS -> Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-                    AppsTab(
-                        apps = apps,
-                        onRefresh = { viewModel.refreshApps() },
-                        onLaunch = { viewModel.launchApp(it) }
-                    )
+                    AppsTab(apps = apps, onRefresh = { viewModel.refreshApps() }, onLaunch = { viewModel.launchApp(it) })
                 }
 
                 ActiveTab.SETTINGS -> Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
@@ -270,15 +240,27 @@ fun AuraScreen(
                         isOnline = isOnline,
                         networkProbes = networkProbes,
                         isTestingNetwork = isTestingNetwork,
+                        localGemmaStatus = localGemmaStatus,
+                        localGemmaProgress = localGemmaProgress,
+                        isDownloadingGemma = isDownloadingGemma,
+                        isLocalGemmaLoaded = isLocalGemmaLoaded,
+                        localGemmaSizeMb = localGemmaSizeMb,
                         geminiStatus = geminiStatus,
                         ollamaStatus = ollamaStatus,
+                        museTalkStatus = museTalkStatus,
                         availableLocalVoices = availableLocalVoices,
+                        onDownloadGemma = { viewModel.downloadLocalGemma() },
+                        onCancelGemmaDownload = { viewModel.cancelLocalGemmaDownload() },
+                        onImportGemmaFile = { modelFilePicker.launch(arrayOf("*/*")) },
+                        onLoadGemma = { viewModel.loadLocalGemma() },
+                        onUnloadGemma = { viewModel.unloadLocalGemma() },
+                        onDeleteGemma = { viewModel.deleteLocalGemma() },
+                        onPreviewEmotion = { viewModel.previewEmotion(it) },
+                        onTestMuseTalk = { viewModel.testMuseTalkServer() },
                         onRunInternetTest = { viewModel.runInternetTest() },
                         onTestGemini = { viewModel.testGeminiConnection() },
                         onTestOllama = { viewModel.testOllamaConnection() },
-                        onPickReferencePhoto = {
-                            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                        },
+                        onPickReferencePhoto = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                         onResetReferencePhoto = { viewModel.resetReferencePhoto() },
                         onRequestRuntimePermissions = onRequestPermissions,
                         onOpenSystemSettings = { action -> viewModel.openSystemIntent(action) },
@@ -289,14 +271,13 @@ fun AuraScreen(
         }
     }
 
-    // Security Human-in-the-Loop Confirmation Dialog
     pendingSecurity?.let { action ->
         AlertDialog(
             onDismissRequest = { viewModel.denySecurityAction() },
             containerColor = Color(0xFF0A1426),
             titleContentColor = AuraColors.ActionAmber,
             textContentColor = AuraColors.TextPrimary,
-            icon = { Icon(Icons.Rounded.Security, contentDescription = null, tint = AuraColors.ActionAmber, modifier = Modifier.size(32.dp)) },
+            icon = { Icon(Icons.Rounded.Security, null, tint = AuraColors.ActionAmber, modifier = Modifier.size(32.dp)) },
             title = {
                 Column {
                     Text(action.category, style = MaterialTheme.typography.labelSmall, color = AuraColors.ActionAmber)
@@ -306,18 +287,14 @@ fun AuraScreen(
             },
             text = { Text(action.detail, fontSize = 14.sp, lineHeight = 20.sp, color = AuraColors.TextSecondary) },
             confirmButton = {
-                Button(
-                    onClick = { viewModel.approveSecurityAction() },
-                    colors = ButtonDefaults.buttonColors(containerColor = AuraColors.CallGreen),
-                    shape = RoundedCornerShape(12.dp)
-                ) { Text("அனுமதி & செய்", color = Color.White, fontWeight = FontWeight.Bold) }
+                Button(onClick = { viewModel.approveSecurityAction() }, colors = ButtonDefaults.buttonColors(containerColor = AuraColors.CallGreen), shape = RoundedCornerShape(12.dp)) {
+                    Text("அனுமதி & செய்", color = Color.White, fontWeight = FontWeight.Bold)
+                }
             },
             dismissButton = {
-                OutlinedButton(
-                    onClick = { viewModel.denySecurityAction() },
-                    border = BorderStroke(1.dp, AuraColors.EndCallRed.copy(alpha = 0.7f)),
-                    shape = RoundedCornerShape(12.dp)
-                ) { Text("ரத்து செய்", color = AuraColors.EndCallRed) }
+                OutlinedButton(onClick = { viewModel.denySecurityAction() }, border = BorderStroke(1.dp, AuraColors.EndCallRed.copy(alpha = 0.7f)), shape = RoundedCornerShape(12.dp)) {
+                    Text("ரத்து செய்", color = AuraColors.EndCallRed)
+                }
             }
         )
     }
@@ -335,6 +312,7 @@ private fun navItemColors() = NavigationBarItemDefaults.colors(
 @Composable
 private fun DedicatedVideoCallScreen(
     state: AgentState,
+    emotion: AvatarEmotion,
     avatarStyle: AvatarStyle,
     referencePhotoPath: String?,
     audioLevel: Float,
@@ -347,7 +325,7 @@ private fun DedicatedVideoCallScreen(
     hasCameraPermission: Boolean,
     hasMicPermission: Boolean,
     languageLabel: String,
-    modelLabel: String,
+    brainLabel: String,
     callSeconds: Long,
     veeraCaption: String,
     isOnline: Boolean,
@@ -372,10 +350,10 @@ private fun DedicatedVideoCallScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // FULL-SCREEN BIG ANIMATED TALKING AVATAR (5-frame lip-sync & blinking!)
         if (avatarStyle == AvatarStyle.PHOTOREALISTIC) {
             PhotoRealisticAvatar(
                 state = state,
+                emotion = emotion,
                 audioLevel = audioLevel,
                 referencePhotoPath = referencePhotoPath,
                 modifier = Modifier.fillMaxSize().clickable { onTapAvatar() }
@@ -392,67 +370,39 @@ private fun DedicatedVideoCallScreen(
             }
         }
 
-        // Top Floating Header
+        // Top Floating Header with Live Emotion Pill
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 10.dp)
-                .align(Alignment.TopCenter),
+            modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 14.dp, vertical = 10.dp).align(Alignment.TopCenter),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("வீரா", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 20.sp)
                     Spacer(Modifier.width(6.dp))
-                    Text(modelLabel.take(14), style = MaterialTheme.typography.labelSmall, color = AuraColors.HologramCyan)
+                    Text(brainLabel.take(15), style = MaterialTheme.typography.labelSmall, color = AuraColors.HologramCyan)
                 }
                 Spacer(Modifier.height(2.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(stateColor))
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = if (isCallActive) "${state.label} • ${formatCallDuration(callSeconds)}" else state.label,
+                        text = if (isCallActive) "${state.label} • ${formatCallDuration(callSeconds)}" else "${emotion.emoji} ${emotion.label}",
                         color = stateColor,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium
                     )
                 }
             }
-            Surface(
-                shape = CircleShape,
-                color = Color(0xB8081224),
-                border = BorderStroke(1.dp, AuraColors.GlassBorder),
-                modifier = Modifier.clickable { onToggleAvatarStyle() }
-            ) {
-                Icon(
-                    imageVector = if (avatarStyle == AvatarStyle.PHOTOREALISTIC) Icons.Rounded.Face else Icons.Rounded.AutoAwesome,
-                    contentDescription = "Switch avatar",
-                    tint = AuraColors.HologramBright,
-                    modifier = Modifier.padding(8.dp).size(16.dp)
-                )
+            Surface(shape = CircleShape, color = Color(0xB8081224), border = BorderStroke(1.dp, AuraColors.GlassBorder), modifier = Modifier.clickable { onToggleAvatarStyle() }) {
+                Icon(if (avatarStyle == AvatarStyle.PHOTOREALISTIC) Icons.Rounded.Face else Icons.Rounded.AutoAwesome, "Switch avatar", tint = AuraColors.HologramBright, modifier = Modifier.padding(8.dp).size(16.dp))
             }
             Spacer(Modifier.width(6.dp))
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = Color(0xB8081224),
-                border = BorderStroke(1.dp, AuraColors.GlassBorder),
-                modifier = Modifier.clickable { onCycleLanguage() }
-            ) {
+            Surface(shape = RoundedCornerShape(14.dp), color = Color(0xB8081224), border = BorderStroke(1.dp, AuraColors.GlassBorder), modifier = Modifier.clickable { onCycleLanguage() }) {
                 Text(languageLabel, color = AuraColors.HologramBright, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
             }
             Spacer(Modifier.width(6.dp))
-            Surface(
-                shape = CircleShape,
-                color = Color(0xB8081224),
-                border = BorderStroke(1.dp, if (isOnline) AuraColors.NeonEmerald.copy(alpha = 0.5f) else AuraColors.EndCallRed.copy(alpha = 0.65f))
-            ) {
-                Icon(
-                    imageVector = if (isOnline) Icons.Rounded.Wifi else Icons.Rounded.WifiOff,
-                    contentDescription = null,
-                    tint = if (isOnline) AuraColors.NeonEmerald else AuraColors.EndCallRed,
-                    modifier = Modifier.padding(7.dp).size(16.dp)
-                )
+            Surface(shape = CircleShape, color = Color(0xB8081224), border = BorderStroke(1.dp, if (isOnline) AuraColors.NeonEmerald.copy(alpha = 0.5f) else AuraColors.EndCallRed.copy(alpha = 0.65f))) {
+                Icon(if (isOnline) Icons.Rounded.Wifi else Icons.Rounded.WifiOff, null, tint = if (isOnline) AuraColors.NeonEmerald else AuraColors.EndCallRed, modifier = Modifier.padding(7.dp).size(16.dp))
             }
         }
 
@@ -463,27 +413,16 @@ private fun DedicatedVideoCallScreen(
             isMicMuted = isMicMuted,
             isUserSpeaking = isListening && audioLevel > 0.25f,
             onRequestCameraPermission = onRequestPermissions,
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .statusBarsPadding()
-                .padding(top = 66.dp, end = 14.dp)
+            modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 66.dp, end = 14.dp)
         )
 
-        // Minimal Live Captions right above the Call Dock (clean, no chat clutter!)
+        // Live Emotion & Speech Subtitle above dock
         Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .padding(bottom = 94.dp, start = 18.dp, end = 18.dp),
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = 94.dp, start = 18.dp, end = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             AnimatedVisibility(visible = partialTranscript.isNotBlank() || (isListening && !isMicMuted), enter = fadeIn(), exit = fadeOut()) {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = AuraColors.NeonEmerald.copy(alpha = 0.2f),
-                    border = BorderStroke(1.dp, AuraColors.NeonEmerald.copy(alpha = 0.6f)),
-                    modifier = Modifier.padding(bottom = 8.dp)
-                ) {
+                Surface(shape = RoundedCornerShape(18.dp), color = AuraColors.NeonEmerald.copy(alpha = 0.2f), border = BorderStroke(1.dp, AuraColors.NeonEmerald.copy(alpha = 0.6f)), modifier = Modifier.padding(bottom = 8.dp)) {
                     Text(
                         text = if (partialTranscript.isNotBlank()) "நீங்கள்: $partialTranscript" else "நீங்கள்: கேட்கிறேன்...",
                         color = AuraColors.NeonEmerald,
@@ -494,12 +433,7 @@ private fun DedicatedVideoCallScreen(
                     )
                 }
             }
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = Color(0xC6050D1D),
-                border = BorderStroke(1.dp, stateColor.copy(alpha = 0.35f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            Surface(shape = RoundedCornerShape(18.dp), color = Color(0xC6050D1D), border = BorderStroke(1.dp, stateColor.copy(alpha = 0.35f)), modifier = Modifier.fillMaxWidth()) {
                 Text(
                     text = veeraCaption,
                     color = AuraColors.TextPrimary,
@@ -513,60 +447,18 @@ private fun DedicatedVideoCallScreen(
             }
         }
 
-        // Bottom WhatsApp Call Control Dock
-        Surface(
-            shape = RoundedCornerShape(34.dp),
-            color = Color(0xDC081122),
-            border = BorderStroke(1.dp, AuraColors.GlassBorder),
-            modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 18.dp, vertical = 14.dp)
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                DockCircleButton(
-                    icon = if (isMicMuted || (!hasMicPermission && isCallActive)) Icons.Rounded.MicOff else Icons.Rounded.Mic,
-                    contentDescription = "Mute",
-                    bgColor = if (isMicMuted) Color.White else Color(0xFF1A2A46),
-                    iconTint = if (isMicMuted) AuraColors.DeepSpace else Color.White,
-                    onClick = onToggleMic
-                )
-                DockCircleButton(
-                    icon = if (isCameraEnabled && hasCameraPermission) Icons.Rounded.Videocam else Icons.Rounded.VideocamOff,
-                    contentDescription = "Camera",
-                    bgColor = if (!isCameraEnabled) Color.White else Color(0xFF1A2A46),
-                    iconTint = if (!isCameraEnabled) AuraColors.DeepSpace else Color.White,
-                    onClick = onToggleCamera
-                )
-                Surface(
-                    shape = CircleShape,
-                    color = if (isCallActive) AuraColors.EndCallRed else AuraColors.CallGreen,
-                    modifier = Modifier.size(58.dp).clickable { onStartOrEndCall() }
-                ) {
+        // Bottom WhatsApp Call Dock
+        Surface(shape = RoundedCornerShape(34.dp), color = Color(0xDC081122), border = BorderStroke(1.dp, AuraColors.GlassBorder), modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 18.dp, vertical = 14.dp)) {
+            Row(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                DockCircleButton(if (isMicMuted || (!hasMicPermission && isCallActive)) Icons.Rounded.MicOff else Icons.Rounded.Mic, "Mute", if (isMicMuted) Color.White else Color(0xFF1A2A46), if (isMicMuted) AuraColors.DeepSpace else Color.White, onToggleMic)
+                DockCircleButton(if (isCameraEnabled && hasCameraPermission) Icons.Rounded.Videocam else Icons.Rounded.VideocamOff, "Camera", if (!isCameraEnabled) Color.White else Color(0xFF1A2A46), if (!isCameraEnabled) AuraColors.DeepSpace else Color.White, onToggleCamera)
+                Surface(shape = CircleShape, color = if (isCallActive) AuraColors.EndCallRed else AuraColors.CallGreen, modifier = Modifier.size(58.dp).clickable { onStartOrEndCall() }) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (isCallActive) Icons.Rounded.CallEnd else Icons.Rounded.Call,
-                            contentDescription = "Call",
-                            tint = Color.White,
-                            modifier = Modifier.size(28.dp)
-                        )
+                        Icon(if (isCallActive) Icons.Rounded.CallEnd else Icons.Rounded.Call, "Call", tint = Color.White, modifier = Modifier.size(28.dp))
                     }
                 }
-                DockCircleButton(
-                    icon = if (isSpeakerOn) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
-                    contentDescription = "Speaker",
-                    bgColor = if (isSpeakerOn) Color(0xFF1A2A46) else Color.White,
-                    iconTint = if (isSpeakerOn) Color.White else AuraColors.DeepSpace,
-                    onClick = onToggleSpeaker
-                )
-                DockCircleButton(
-                    icon = Icons.Rounded.ChatBubble,
-                    contentDescription = "Open Chat tab",
-                    bgColor = Color(0xFF1A2A46),
-                    iconTint = AuraColors.HologramBright,
-                    onClick = onJumpToChat
-                )
+                DockCircleButton(if (isSpeakerOn) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff, "Speaker", if (isSpeakerOn) Color(0xFF1A2A46) else Color.White, if (isSpeakerOn) Color.White else AuraColors.DeepSpace, onToggleSpeaker)
+                DockCircleButton(Icons.Rounded.ChatBubble, "Chat", Color(0xFF1A2A46), AuraColors.HologramBright, onJumpToChat)
             }
         }
     }
@@ -588,70 +480,28 @@ private fun DedicatedChatScreen(
     onOpenUrl: (String) -> Unit
 ) {
     val listState = rememberLazyListState()
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.size - 1)
-    }
+    LaunchedEffect(messages.size) { if (messages.isNotEmpty()) listState.animateScrollToItem(messages.size - 1) }
 
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-        // Dedicated Chat Header
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(Color(0xFF061021))
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        Row(modifier = Modifier.fillMaxWidth().background(Color(0xFF061021)).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
                 Text("வீரா Chat", style = MaterialTheme.typography.titleMedium, color = Color.White, fontWeight = FontWeight.Bold)
                 Text("$activeModelLabel • ${state.label}", color = AuraColors.HologramCyan, fontSize = 11.sp)
             }
-            IconButton(onClick = onClear) {
-                Icon(Icons.Rounded.DeleteSweep, contentDescription = "Clear chat", tint = AuraColors.TextSecondary)
-            }
+            IconButton(onClick = onClear) { Icon(Icons.Rounded.DeleteSweep, "Clear chat", tint = AuraColors.TextSecondary) }
         }
-
-        // Quick Chips
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 14.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
+        Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             QuickChips.forEach { chip ->
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = AuraColors.CardElevated,
-                    border = BorderStroke(1.dp, AuraColors.CardBorder),
-                    modifier = Modifier.clickable { onSend(chip) }
-                ) {
+                Surface(shape = RoundedCornerShape(18.dp), color = AuraColors.CardElevated, border = BorderStroke(1.dp, AuraColors.CardBorder), modifier = Modifier.clickable { onSend(chip) }) {
                     Text(chip, color = AuraColors.HologramBright, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
                 }
             }
         }
-
-        // Conversation Feed
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(vertical = 8.dp)
-        ) {
-            items(messages, key = { it.id }) { msg ->
-                MessageBubble(message = msg, onActionHint = onActionHint, onOpenUrl = onOpenUrl)
-            }
+        LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
+            items(messages, key = { it.id }) { msg -> MessageBubble(msg, onActionHint, onOpenUrl) }
         }
-
-        // Dedicated Bottom Input Bar
-        Surface(
-            color = Color(0xFF061021),
-            border = BorderStroke(1.dp, AuraColors.CardBorder.copy(alpha = 0.6f)),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+        Surface(color = Color(0xFF061021), border = BorderStroke(1.dp, AuraColors.CardBorder.copy(alpha = 0.6f)), modifier = Modifier.fillMaxWidth()) {
+            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     value = inputText,
                     onValueChange = onInputChange,
@@ -660,32 +510,17 @@ private fun DedicatedChatScreen(
                     shape = RoundedCornerShape(24.dp),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = { if (inputText.isNotBlank()) onSend(inputText) }),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = AuraColors.CardSurface,
-                        unfocusedContainerColor = AuraColors.CardSurface,
-                        focusedBorderColor = AuraColors.HologramCyan,
-                        unfocusedBorderColor = AuraColors.CardBorder,
-                        focusedTextColor = AuraColors.TextPrimary,
-                        unfocusedTextColor = AuraColors.TextPrimary
-                    ),
+                    colors = OutlinedTextFieldDefaults.colors(focusedContainerColor = AuraColors.CardSurface, unfocusedContainerColor = AuraColors.CardSurface, focusedBorderColor = AuraColors.HologramCyan, unfocusedBorderColor = AuraColors.CardBorder, focusedTextColor = AuraColors.TextPrimary, unfocusedTextColor = AuraColors.TextPrimary),
                     modifier = Modifier.weight(1f)
                 )
                 Spacer(Modifier.width(8.dp))
                 if (inputText.isNotBlank()) {
-                    IconButton(
-                        onClick = { onSend(inputText) },
-                        modifier = Modifier.size(48.dp).clip(CircleShape).background(AuraColors.HologramCyan)
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send", tint = AuraColors.DeepSpace)
+                    IconButton(onClick = { onSend(inputText) }, modifier = Modifier.size(48.dp).clip(CircleShape).background(AuraColors.HologramCyan)) {
+                        Icon(Icons.AutoMirrored.Rounded.Send, "Send", tint = AuraColors.DeepSpace)
                     }
                 } else {
-                    IconButton(
-                        onClick = onMicClick,
-                        modifier = Modifier.size(48.dp).clip(CircleShape).background(
-                            if (isListening) AuraColors.NeonEmerald else if (hasMicPermission) AuraColors.HologramCyan else AuraColors.ActionAmber
-                        )
-                    ) {
-                        Icon(Icons.Rounded.Mic, contentDescription = "Voice input", tint = AuraColors.DeepSpace)
+                    IconButton(onClick = onMicClick, modifier = Modifier.size(48.dp).clip(CircleShape).background(if (isListening) AuraColors.NeonEmerald else if (hasMicPermission) AuraColors.HologramCyan else AuraColors.ActionAmber)) {
+                        Icon(Icons.Rounded.Mic, "Voice", tint = AuraColors.DeepSpace)
                     }
                 }
             }
@@ -694,28 +529,15 @@ private fun DedicatedChatScreen(
 }
 
 @Composable
-private fun DockCircleButton(
-    icon: ImageVector,
-    contentDescription: String,
-    bgColor: Color,
-    iconTint: Color,
-    onClick: () -> Unit
-) {
+private fun DockCircleButton(icon: ImageVector, contentDescription: String, bgColor: Color, iconTint: Color, onClick: () -> Unit) {
     Surface(shape = CircleShape, color = bgColor, modifier = Modifier.size(46.dp).clickable { onClick() }) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = contentDescription, tint = iconTint, modifier = Modifier.size(22.dp))
-        }
+        Box(contentAlignment = Alignment.Center) { Icon(icon, contentDescription, tint = iconTint, modifier = Modifier.size(22.dp)) }
     }
 }
 
 @Composable
-private fun MessageBubble(
-    message: ChatMessage,
-    onActionHint: (String) -> Unit,
-    onOpenUrl: (String) -> Unit
-) {
+private fun MessageBubble(message: ChatMessage, onActionHint: (String) -> Unit, onOpenUrl: (String) -> Unit) {
     val isUser = message.sender == MessageSender.USER
-    val align = if (isUser) Alignment.End else Alignment.Start
     val bubbleColor = when (message.sender) {
         MessageSender.USER -> AuraColors.ElectricBlue.copy(alpha = 0.28f)
         MessageSender.SYSTEM -> AuraColors.ActionAmber.copy(alpha = 0.14f)
@@ -727,25 +549,17 @@ private fun MessageBubble(
         MessageSender.VEERA -> AuraColors.CardBorder
     }
 
-    Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = align) {
-        Surface(
-            shape = RoundedCornerShape(
-                topStart = 16.dp,
-                topEnd = 16.dp,
-                bottomStart = if (isUser) 16.dp else 4.dp,
-                bottomEnd = if (isUser) 4.dp else 16.dp
-            ),
-            color = bubbleColor,
-            border = BorderStroke(1.dp, borderColor),
-            modifier = Modifier.fillMaxWidth(0.92f)
-        ) {
+    Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = if (isUser) Alignment.End else Alignment.Start) {
+        Surface(shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = if (isUser) 16.dp else 4.dp, bottomEnd = if (isUser) 4.dp else 16.dp), color = bubbleColor, border = BorderStroke(1.dp, borderColor), modifier = Modifier.fillMaxWidth(0.92f)) {
             Column(modifier = Modifier.padding(13.dp)) {
-                if (!message.badge.isNullOrBlank()) {
-                    Text(
-                        message.badge,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (message.sender == MessageSender.SYSTEM) AuraColors.ActionAmber else AuraColors.HologramCyan
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (!message.badge.isNullOrBlank()) {
+                        Text(message.badge, style = MaterialTheme.typography.labelSmall, color = if (message.sender == MessageSender.SYSTEM) AuraColors.ActionAmber else AuraColors.HologramCyan)
+                    }
+                    if (message.emotion != null) {
+                        Spacer(Modifier.width(8.dp))
+                        Text("${message.emotion.emoji} ${message.emotion.label}", fontSize = 10.sp, color = AuraColors.TextMuted)
+                    }
                 }
                 if (!message.reasoningTrace.isNullOrBlank()) {
                     Spacer(Modifier.height(2.dp))
@@ -753,28 +567,16 @@ private fun MessageBubble(
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(message.text, color = AuraColors.TextPrimary, fontSize = 14.sp, lineHeight = 20.sp)
-
                 if (message.actionHint != null) {
                     Spacer(Modifier.height(10.dp))
-                    Button(
-                        onClick = { onActionHint(message.actionHint) },
-                        colors = ButtonDefaults.buttonColors(containerColor = AuraColors.HologramCyan),
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
-                    ) {
-                        Text(
-                            if (message.actionHint == "open_accessibility_settings") "Enable Accessibility" else "Enable Notifications",
-                            color = AuraColors.DeepSpace,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp
-                        )
+                    Button(onClick = { onActionHint(message.actionHint) }, colors = ButtonDefaults.buttonColors(containerColor = AuraColors.HologramCyan), shape = RoundedCornerShape(10.dp), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)) {
+                        Text(if (message.actionHint == "open_accessibility_settings") "Enable Accessibility" else "Enable Notifications", color = AuraColors.DeepSpace, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
                 }
-
                 if (message.searchResults.isNotEmpty()) {
                     Spacer(Modifier.height(10.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        message.searchResults.forEach { item -> SearchResultCard(item = item, onOpenUrl = onOpenUrl) }
+                        message.searchResults.forEach { item -> SearchResultCard(item, onOpenUrl) }
                     }
                 }
             }
@@ -784,22 +586,14 @@ private fun MessageBubble(
 
 @Composable
 private fun SearchResultCard(item: SearchResultItem, onOpenUrl: (String) -> Unit) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = Color(0xFF071326),
-        border = BorderStroke(1.dp, AuraColors.HologramCyan.copy(alpha = 0.28f)),
-        modifier = Modifier.fillMaxWidth().clickable { onOpenUrl(item.url) }
-    ) {
+    Surface(shape = RoundedCornerShape(12.dp), color = Color(0xFF071326), border = BorderStroke(1.dp, AuraColors.HologramCyan.copy(alpha = 0.28f)), modifier = Modifier.fillMaxWidth().clickable { onOpenUrl(item.url) }) {
         Row(modifier = Modifier.padding(9.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(item.title, color = AuraColors.HologramBright, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (item.snippet.isNotBlank()) {
-                    Spacer(Modifier.height(2.dp))
-                    Text(item.snippet, color = AuraColors.TextSecondary, fontSize = 10.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
+                if (item.snippet.isNotBlank()) { Spacer(Modifier.height(2.dp)); Text(item.snippet, color = AuraColors.TextSecondary, fontSize = 10.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
             }
             Spacer(Modifier.width(6.dp))
-            Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = "Open link", tint = AuraColors.HologramCyan, modifier = Modifier.size(15.dp))
+            Icon(Icons.AutoMirrored.Rounded.OpenInNew, "Open link", tint = AuraColors.HologramCyan, modifier = Modifier.size(15.dp))
         }
     }
 }

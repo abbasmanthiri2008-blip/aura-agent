@@ -2,9 +2,11 @@ package com.aura.agent.engine
 
 import android.provider.Settings
 import android.view.KeyEvent
+import com.aura.agent.ai.EmotionDetector
 import com.aura.agent.ai.HybridAiBrain
 import com.aura.agent.data.LocalMemoryStore
 import com.aura.agent.model.AgentSettings
+import com.aura.agent.model.AvatarEmotion
 import com.aura.agent.model.ChatMessage
 import com.aura.agent.model.PendingSecurityAction
 import com.aura.agent.model.SearchResultItem
@@ -19,6 +21,7 @@ data class AgentReply(
     val text: String,
     val badge: String,
     val reasoningTrace: String? = null,
+    val emotion: AvatarEmotion = EmotionDetector.detectFromText(text),
     val isPhoneAction: Boolean = false,
     val searchResults: List<SearchResultItem> = emptyList(),
     val actionHint: String? = null,

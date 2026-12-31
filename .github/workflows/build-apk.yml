@@ -35,32 +35,37 @@ jobs:
       - name: Build Debug APK
         run: |
           gradle assembleDebug --no-daemon
-          cp app/build/outputs/apk/debug/app-debug.apk veera-agent-v4.apk
+          cp app/build/outputs/apk/debug/app-debug.apk veera-agent-v5.apk
 
-      - name: Upload VEERA v4 Debug APK Artifact
+      - name: Upload VEERA v5 Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: veera-agent-v4-apk
-          path: veera-agent-v4.apk
+          name: veera-agent-v5-apk
+          path: veera-agent-v5.apk
 
-      - name: Publish APK to GitHub Release v4.0.0
+      - name: Publish APK to GitHub Release v5.0.0
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view v4.0.0 >/dev/null 2>&1; then
-            gh release upload v4.0.0 veera-agent-v4.apk --clobber
+          if gh release view v5.0.0 >/dev/null 2>&1; then
+            gh release upload v5.0.0 veera-agent-v5.apk --clobber
           else
-            gh release create v4.0.0 veera-agent-v4.apk \
+            gh release create v5.0.0 veera-agent-v5.apk \
               --latest \
-              --title "வீரா (VEERA) v4.0.0 — Real Lip-Sync Avatar & Gemma AI" \
-              --notes "Major upgrade fixing lip-sync animation, slow/missing replies, Gemma model integration, and dedicated Call/Chat tabs!
+              --title "வீரா (VEERA) v5.0.0 — On-Device Gemma 3 1B & 10-Frame Emotional Avatar" \
+              --notes "Major upgrade adding **REAL on-device offline Gemma 3 1B** directly inside your Android phone + **10-Frame Emotional Human Avatar**!
 
-          ### What's New in v4.0.0
-          - **Real 5-Frame Photorealistic Lip-Sync & Blinking Avatar:** Switches between pixel-matched studio frames (**idle**, **blink**, **mouth half-open**, **mouth round 'oh/oo'**, **mouth open 'aa'**) in sync with speaking!
-          - **Gemma 4 / Gemini Helium / Ollama (`gemma3:4b`) Direct AI Brain:** Multi-turn conversation history, strict prompt adherence (answers ONLY what you ask!), fast direct routing without blocking on web search for normal chat, and real error display instead of silent hangs.
-          - **Separate Dedicated Bottom Tabs:** **Call** (clean distraction-free WhatsApp video call) + **Chat** (dedicated full-screen AI chat) + **Apps** + **Control**.
+          ### What's New in v5.0.0
+          - **REAL On-Device Local Gemma 3 1B (MediaPipe LLM Inference):**
+            - In **Control → Local On-Device Gemma**, tap **Download 529 MB** (ungated direct `.task` download!) OR **Import `.task` File** from phone storage.
+            - **Load / Unload / Delete** right inside the app + **AI Brain Priority** (`போன் Gemma (Offline)` / `Cloud AI` / `Ollama`).
+            - Runs **100% offline directly on your Android CPU/GPU** — no PC, no Ollama, no API key needed!
+          - **10-Frame Emotional Photorealistic Talking Avatar + Live Preview:**
+            - Added **5 real pixel-matched facial emotion frames** (**Happy 😊, Laughing 😄, Thinking 🤔, Surprised 😮, Serious 🧐**) combined with **5 lip-sync & blink frames** (`Idle`, `Blink`, `Half`, `Round`, `Open`)!
+            - Automatic emotion detection from every Tamil/English reply + **1-Tap Emotion Preview buttons** in Control tab!
+          - **Optional MuseTalk / LivePortrait Server Hook:** Connect any external GPU lip-sync server URL inside **Control → Avatar Emotions & MuseTalk** (honestly noted: 30fps neural video synthesis like MuseTalk requires an external GPU server).
 
           ### Install on Android
-          1. Download **veera-agent-v4.apk** below and install cleanly over v3.0.0.
-          2. Open **Control** tab to select **Gemma 4 (26B Fast)**, **Gemma 4 (31B Smart)**, **Gemini Helium**, or local **Ollama (`gemma3:4b`)** and tap **Test Model**."
+          1. Download **veera-agent-v5.apk** below and install over v4.0.0.
+          2. Open **Control** tab → tap **Download 529 MB** (for offline Gemma 3 1B on phone) and test emotions with 1 tap!"
           fi

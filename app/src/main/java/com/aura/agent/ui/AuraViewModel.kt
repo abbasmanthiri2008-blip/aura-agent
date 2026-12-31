@@ -12,11 +12,14 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.aura.agent.ai.HybridAiBrain
+import com.aura.agent.ai.LocalGemmaEngine
+import com.aura.agent.ai.NeuralVideoAvatarClient
 import com.aura.agent.data.LocalMemoryStore
 import com.aura.agent.engine.AgentEngine
 import com.aura.agent.model.ActiveTab
 import com.aura.agent.model.AgentSettings
 import com.aura.agent.model.AgentState
+import com.aura.agent.model.AvatarEmotion
 import com.aura.agent.model.AvatarStyle
 import com.aura.agent.model.ChatMessage
 import com.aura.agent.model.InstalledAppInfo
@@ -45,11 +48,15 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     private val memoryStore = LocalMemoryStore(ctx)
     val phoneController = PhoneController(ctx)
     private val searchService = WebSearchService()
-    private val hybridBrain = HybridAiBrain()
+    val localGemmaEngine = LocalGemmaEngine(ctx)
+    private val hybridBrain = HybridAiBrain(localGemmaEngine)
     private val agentEngine = AgentEngine(phoneController, searchService, memoryStore, hybridBrain)
 
     private val _agentState = MutableStateFlow(AgentState.IDLE)
     val agentState: StateFlow<AgentState> = _agentState.asStateFlow()
+
+    private val _currentEmotion = MutableStateFlow(AvatarEmotion.HAPPY)
+    val currentEmotion: StateFlow<AvatarEmotion> = _currentEmotion.asStateFlow()
 
     private val _activeTab = MutableStateFlow(ActiveTab.CALL)
     val activeTab: StateFlow<ActiveTab> = _activeTab.asStateFlow()
@@ -75,7 +82,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     private val _callSeconds = MutableStateFlow(0L)
     val callSeconds: StateFlow<Long> = _callSeconds.asStateFlow()
 
-    private val _latestVeeraCaption = MutableStateFlow("வணக்கம்! பச்சை Call தட்டி வீராவுடன் நேரடியாகப் பேசுங்கள்.")
+    private val _latestVeeraCaption = MutableStateFlow("வணக்கம்! பச்சை Call தட்டி வீராவுடன் பேசுங்கள். போனிலேயே Local Gemma 3 1B-ஐ Control tab-இல் install செய்யலாம்!")
     val latestVeeraCaption: StateFlow<String> = _latestVeeraCaption.asStateFlow()
 
     private val _latestResults = MutableStateFlow<List<SearchResultItem>>(emptyList())
@@ -99,14 +106,18 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     private val _ollamaStatus = MutableStateFlow("")
     val ollamaStatus: StateFlow<String> = _ollamaStatus.asStateFlow()
 
+    private val _museTalkStatus = MutableStateFlow("")
+    val museTalkStatus: StateFlow<String> = _museTalkStatus.asStateFlow()
+
     private var callTimerJob: Job? = null
 
     private val _messages = MutableStateFlow(
         listOf(
             ChatMessage(
                 sender = MessageSender.VEERA,
-                text = "வணக்கம்! நான் வீரா (VEERA) v4.0. இப்போது Video Call மற்றும் Chat தனித்தனி இடத்தில் உள்ளன. நான் உங்கள் கேள்விகளுக்கு மட்டும் நேரடியாக Gemma / Gemini / Ollama மூலம் பதிலளிப்பேன்!",
-                badge = "வீரா ONLINE"
+                text = "வணக்கம்! நான் வீரா (VEERA) v5.0. உங்கள் போனிலேயே Offline Local Gemma 3 1B (MediaPipe) install பண்ணவும், 10-frame emotional lip-sync avatar பார்க்கவும் **Control** tab-க்குச் செல்லுங்கள்!",
+                badge = "வீரா ONLINE",
+                emotion = AvatarEmotion.HAPPY
             )
         )
     )
@@ -121,9 +132,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         hybridBrain = hybridBrain,
         onRecognizedText = { recognized -> submitCommand(recognized) },
         onSpeechFinished = {
-            if (_agentState.value == AgentState.SPEAKING) {
-                _agentState.value = AgentState.IDLE
-            }
+            if (_agentState.value == AgentState.SPEAKING) _agentState.value = AgentState.IDLE
             if ((_isCallActive.value || _settings.value.autoListen) &&
                 !_isMicMuted.value &&
                 _permissions.value.microphone &&
@@ -143,6 +152,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         },
         onVoiceError = { errorMsg ->
             _agentState.value = AgentState.ERROR
+            _currentEmotion.value = AvatarEmotion.SERIOUS
             _latestVeeraCaption.value = errorMsg
             appendMessage(ChatMessage(sender = MessageSender.SYSTEM, text = errorMsg, badge = "VOICE"))
             viewModelScope.launch {
@@ -157,11 +167,19 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     val isListening: StateFlow<Boolean> = voiceEngine.isListening
     val availableLocalVoices: StateFlow<List<String>> = voiceEngine.availableLocalVoices
 
+    // Expose Local On-Device Gemma 3 1B Engine Flows
+    val localGemmaStatus: StateFlow<String> = localGemmaEngine.status
+    val localGemmaProgress: StateFlow<Float> = localGemmaEngine.downloadProgress
+    val isDownloadingGemma: StateFlow<Boolean> = localGemmaEngine.isDownloading
+    val isLocalGemmaLoaded: StateFlow<Boolean> = localGemmaEngine.isLoaded
+    val localGemmaSizeMb: StateFlow<Long> = localGemmaEngine.installedModelSizeMb
+
     init {
         pushVoiceConfig(_settings.value)
         refreshPermissions()
         refreshConnectivity()
         refreshApps()
+        localGemmaEngine.inspectInstalledModel(_settings.value.localGemmaPath)
         observeVoiceState()
     }
 
@@ -202,17 +220,84 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         if (tab == ActiveTab.SETTINGS) {
             refreshPermissions()
             refreshConnectivity()
+            localGemmaEngine.inspectInstalledModel(_settings.value.localGemmaPath)
         }
     }
 
-    fun updateInputText(text: String) {
-        _inputText.value = text
+    // ---- On-Device Local Gemma 3 1B Actions ----
+    fun downloadLocalGemma() {
+        viewModelScope.launch {
+            localGemmaEngine.downloadGemma3Model { savedPath ->
+                if (savedPath != null) {
+                    updateSettings { it.copy(localGemmaPath = savedPath) }
+                    viewModelScope.launch { localGemmaEngine.loadModel(savedPath) }
+                }
+            }
+        }
     }
+
+    fun cancelLocalGemmaDownload() {
+        localGemmaEngine.cancelDownload()
+    }
+
+    fun importLocalGemmaUri(uri: Uri) {
+        viewModelScope.launch {
+            val savedPath = localGemmaEngine.importModelFromUri(uri)
+            if (savedPath != null) {
+                updateSettings { it.copy(localGemmaPath = savedPath) }
+                localGemmaEngine.loadModel(savedPath)
+            }
+        }
+    }
+
+    fun loadLocalGemma() {
+        viewModelScope.launch {
+            val file = localGemmaEngine.inspectInstalledModel(_settings.value.localGemmaPath) ?: return@launch
+            localGemmaEngine.loadModel(file.absolutePath)
+        }
+    }
+
+    fun unloadLocalGemma() {
+        localGemmaEngine.unloadModel()
+        localGemmaEngine.inspectInstalledModel(_settings.value.localGemmaPath)
+    }
+
+    fun deleteLocalGemma() {
+        localGemmaEngine.deleteInstalledModel(_settings.value.localGemmaPath)
+        updateSettings { it.copy(localGemmaPath = null) }
+    }
+
+    // ---- Avatar Emotion Live Preview ----
+    fun previewEmotion(emotion: AvatarEmotion) {
+        _currentEmotion.value = emotion
+        _activeTab.value = ActiveTab.CALL
+        val sampleLine = when (emotion) {
+            AvatarEmotion.HAPPY -> "வணக்கம்! உங்களோடு பேசுவதில் எனக்கு மிகவும் மகிழ்ச்சி!"
+            AvatarEmotion.LAUGHING -> "ஹாஹா! அது உண்மையிலேயே ரொம்ப தமாஷான விஷயம்!"
+            AvatarEmotion.THINKING -> "ம்ம்... இதைக் கொஞ்சம் ஆழமாகச் சிந்தித்துப் பார்க்கிறேன்."
+            AvatarEmotion.SURPRISED -> "வாவ்! இது நிஜமாகவே ஆச்சரியமான தகவல்!"
+            AvatarEmotion.SERIOUS -> "கவனமாகக் கேளுங்கள், பாதுகாப்பு மிகவும் முக்கியம்."
+            AvatarEmotion.NEUTRAL -> "நான் தயாராக இருக்கிறேன். என்ன உதவி வேண்டும்?"
+        }
+        _latestVeeraCaption.value = sampleLine
+        if (_settings.value.speakResponses) voiceEngine.speak(sampleLine)
+    }
+
+    fun testMuseTalkServer() {
+        _museTalkStatus.value = "Testing server..."
+        viewModelScope.launch {
+            _museTalkStatus.value = NeuralVideoAvatarClient.testServer(
+                _settings.value.museTalkServerUrl,
+                _settings.value.museTalkApiKey
+            )
+        }
+    }
+
+    fun updateInputText(text: String) { _inputText.value = text }
 
     fun refreshConnectivity() {
         val cm = ctx.getSystemService(ConnectivityManager::class.java)
-        val network = cm?.activeNetwork
-        val caps = if (network != null) cm.getNetworkCapabilities(network) else null
+        val caps = cm?.activeNetwork?.let { cm.getNetworkCapabilities(it) }
         _isOnline.value = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
     }
 
@@ -252,9 +337,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun resetReferencePhoto() {
-        updateSettings { it.copy(referencePhotoPath = null) }
-    }
+    fun resetReferencePhoto() { updateSettings { it.copy(referencePhotoPath = null) } }
 
     fun toggleAvatarStyle() {
         val next = if (_settings.value.avatarStyle == AvatarStyle.PHOTOREALISTIC) AvatarStyle.HOLOGRAM else AvatarStyle.PHOTOREALISTIC
@@ -276,25 +359,13 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    private fun isAccessibilityEnabledInSettings(): Boolean {
-        return try {
-            Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
-                .orEmpty()
-                .contains(ctx.packageName, ignoreCase = true)
-        } catch (_: Exception) {
-            false
-        }
-    }
+    private fun isAccessibilityEnabledInSettings(): Boolean = runCatching {
+        Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty().contains(ctx.packageName, true)
+    }.getOrDefault(false)
 
-    private fun isNotificationListenerEnabledInSettings(): Boolean {
-        return try {
-            Settings.Secure.getString(ctx.contentResolver, "enabled_notification_listeners")
-                .orEmpty()
-                .contains(ctx.packageName, ignoreCase = true)
-        } catch (_: Exception) {
-            false
-        }
-    }
+    private fun isNotificationListenerEnabledInSettings(): Boolean = runCatching {
+        Settings.Secure.getString(ctx.contentResolver, "enabled_notification_listeners").orEmpty().contains(ctx.packageName, true)
+    }.getOrDefault(false)
 
     fun startCall() {
         refreshPermissions()
@@ -305,6 +376,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         }
         _isCallActive.value = true
         _isMicMuted.value = false
+        _currentEmotion.value = AvatarEmotion.HAPPY
         _callSeconds.value = 0L
         callTimerJob?.cancel()
         callTimerJob = viewModelScope.launch {
@@ -328,14 +400,12 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         voiceEngine.stopListening()
         voiceEngine.stopSpeaking()
         _agentState.value = AgentState.IDLE
+        _currentEmotion.value = AvatarEmotion.NEUTRAL
         _latestVeeraCaption.value = "அழைப்பு முடிந்தது."
     }
 
     fun toggleMicMute() {
-        if (!_isCallActive.value) {
-            startCall()
-            return
-        }
+        if (!_isCallActive.value) { startCall(); return }
         val muted = !_isMicMuted.value
         _isMicMuted.value = muted
         voiceEngine.setCallLoopMode(active = _isCallActive.value, muted = muted)
@@ -354,9 +424,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         voiceEngine.startListening(force = true)
     }
 
-    fun toggleCamera() {
-        _isCameraEnabled.value = !_isCameraEnabled.value
-    }
+    fun toggleCamera() { _isCameraEnabled.value = !_isCameraEnabled.value }
 
     fun toggleSpeaker() {
         val nextSpeak = !_settings.value.speakResponses
@@ -377,10 +445,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         _latestVeeraCaption.value = "மொழி: ${next.label}"
         if (_isCallActive.value && !_isMicMuted.value && _agentState.value == AgentState.LISTENING) {
             voiceEngine.stopListening()
-            viewModelScope.launch {
-                delay(250L)
-                voiceEngine.startListening(force = true)
-            }
+            viewModelScope.launch { delay(250L); voiceEngine.startListening(force = true) }
         }
     }
 
@@ -388,14 +453,11 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         val pending = _pendingSecurityAction.value ?: return
         _pendingSecurityAction.value = null
         _agentState.value = AgentState.EXECUTING
+        _currentEmotion.value = AvatarEmotion.HAPPY
         viewModelScope.launch {
-            val resultText = try {
-                pending.execute()
-            } catch (e: Exception) {
-                "நடவடிக்கையை நிறைவேற்ற முடியவில்லை: ${e.message ?: "unknown"}."
-            }
+            val resultText = try { pending.execute() } catch (e: Exception) { "நடவடிக்கையை நிறைவேற்ற முடியவில்லை: ${e.message ?: "unknown"}." }
             _latestVeeraCaption.value = resultText
-            appendMessage(ChatMessage(sender = MessageSender.VEERA, text = resultText, badge = "APPROVED"))
+            appendMessage(ChatMessage(sender = MessageSender.VEERA, text = resultText, badge = "APPROVED", emotion = AvatarEmotion.HAPPY))
             if (_settings.value.speakResponses) voiceEngine.speak(resultText)
             else _agentState.value = AgentState.IDLE
         }
@@ -404,6 +466,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     fun denySecurityAction() {
         val pending = _pendingSecurityAction.value ?: return
         _pendingSecurityAction.value = null
+        _currentEmotion.value = AvatarEmotion.SERIOUS
         val msg = "சரி, \"${pending.commandText}\" ரத்து செய்யப்பட்டது."
         _latestVeeraCaption.value = msg
         appendMessage(ChatMessage(sender = MessageSender.SYSTEM, text = msg, badge = "CANCELLED"))
@@ -411,22 +474,15 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         if (_settings.value.speakResponses) voiceEngine.speak(msg)
     }
 
-    fun refreshApps() {
-        viewModelScope.launch { _installedApps.value = phoneController.getInstalledApps() }
-    }
+    fun refreshApps() { viewModelScope.launch { _installedApps.value = phoneController.getInstalledApps() } }
 
-    fun launchApp(app: InstalledAppInfo) {
-        submitCommand("open ${app.label}")
-    }
+    fun launchApp(app: InstalledAppInfo) { submitCommand("open ${app.label}") }
 
     fun stopSpeaking() {
         voiceEngine.stopSpeaking()
         if (_agentState.value == AgentState.SPEAKING) _agentState.value = AgentState.IDLE
         if (_isCallActive.value && !_isMicMuted.value) {
-            viewModelScope.launch {
-                delay(250L)
-                voiceEngine.startListening(force = true)
-            }
+            viewModelScope.launch { delay(250L); voiceEngine.startListening(force = true) }
         }
     }
 
@@ -437,19 +493,20 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         voiceEngine.stopSpeaking()
         voiceEngine.stopListening()
 
-        // Capture prior conversation history BEFORE appending the new user turn
         val historySnapshot = _messages.value
         appendMessage(ChatMessage(sender = MessageSender.USER, text = trimmed))
 
         refreshConnectivity()
         _agentState.value = AgentState.THINKING
-        _latestVeeraCaption.value = "சிந்திக்கிறேன் (${_settings.value.cloudModel.label})..."
+        _currentEmotion.value = AvatarEmotion.THINKING
+        _latestVeeraCaption.value = "சிந்திக்கிறேன் (${_settings.value.brainPriority.label})..."
 
         viewModelScope.launch {
             val reply = try {
                 agentEngine.handleCommand(trimmed, historySnapshot, _settings.value, _isOnline.value)
             } catch (e: Exception) {
                 _agentState.value = AgentState.ERROR
+                _currentEmotion.value = AvatarEmotion.SERIOUS
                 val errTxt = "சிக்கல் ஏற்பட்டது: ${e.message ?: "unexpected error"}."
                 _latestVeeraCaption.value = errTxt
                 appendMessage(ChatMessage(sender = MessageSender.VEERA, text = errTxt, badge = "ERROR"))
@@ -458,9 +515,11 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
 
+            _currentEmotion.value = reply.emotion
             if (reply.pendingSecurityAction != null) {
                 _pendingSecurityAction.value = reply.pendingSecurityAction
                 _agentState.value = AgentState.AWAITING_APPROVAL
+                _currentEmotion.value = AvatarEmotion.SERIOUS
             } else if (reply.isPhoneAction) {
                 _agentState.value = AgentState.EXECUTING
             }
@@ -474,6 +533,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                     text = reply.text,
                     badge = reply.badge,
                     reasoningTrace = reply.reasoningTrace,
+                    emotion = reply.emotion,
                     searchResults = reply.searchResults,
                     actionHint = reply.actionHint
                 )
@@ -491,9 +551,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun dismissSearchOverlay() {
-        _latestResults.value = emptyList()
-    }
+    fun dismissSearchOverlay() { _latestResults.value = emptyList() }
 
     fun updateSettings(transform: (AgentSettings) -> AgentSettings) {
         val updated = transform(_settings.value)
@@ -504,9 +562,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearChat() {
         _latestResults.value = emptyList()
-        _messages.value = listOf(
-            ChatMessage(sender = MessageSender.VEERA, text = "புதிய உரையாடல் தொடங்கியது. கேளுங்கள்!", badge = "தயார்")
-        )
+        _messages.value = listOf(ChatMessage(sender = MessageSender.VEERA, text = "புதிய உரையாடல் தொடங்கியது!", badge = "தயார்", emotion = AvatarEmotion.HAPPY))
     }
 
     fun handleActionHint(hint: String) {
@@ -516,28 +572,18 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun openExternalUrl(url: String) {
-        phoneController.openUrl(url)
-    }
+    fun openExternalUrl(url: String) { phoneController.openUrl(url) }
 
-    fun openSystemIntent(action: String) {
-        try {
-            ctx.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        } catch (_: Exception) {
-        }
-    }
+    fun openSystemIntent(action: String) { runCatching { ctx.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
 
-    fun onAppPaused() {
-        if (_isCallActive.value) voiceEngine.stopListening()
-    }
+    fun onAppPaused() { if (_isCallActive.value) voiceEngine.stopListening() }
 
-    private fun appendMessage(msg: ChatMessage) {
-        _messages.value = (_messages.value + msg).takeLast(60)
-    }
+    private fun appendMessage(msg: ChatMessage) { _messages.value = (_messages.value + msg).takeLast(60) }
 
     override fun onCleared() {
         super.onCleared()
         callTimerJob?.cancel()
         voiceEngine.release()
+        localGemmaEngine.unloadModel()
     }
 }

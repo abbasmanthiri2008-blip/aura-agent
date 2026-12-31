@@ -3,6 +3,7 @@ package com.aura.agent.ai
 import android.util.Base64
 import com.aura.agent.engine.VeeraMasterPrompt
 import com.aura.agent.model.AgentSettings
+import com.aura.agent.model.AiBrainPriority
 import com.aura.agent.model.ChatMessage
 import com.aura.agent.model.CloudAiModel
 import com.aura.agent.model.GeminiVoice
@@ -25,7 +26,7 @@ data class BrainReply(
     val errorDetail: String? = null
 )
 
-class HybridAiBrain {
+class HybridAiBrain(private val localGemmaEngine: LocalGemmaEngine? = null) {
 
     private val interactionsUrl = "https://generativelanguage.googleapis.com/v1beta/interactions"
     private val defaultTtsModel = "gemini-3.8-flash-lite-tts"
@@ -41,64 +42,84 @@ class HybridAiBrain {
             .ifEmpty { VeeraMasterPrompt.DEFAULT_SYSTEM_INSTRUCTION }
 
         val contextBlock = if (webContext.isNotEmpty()) {
-            val joined = webContext.take(4).joinToString("\n") {
-                "- ${it.title}: ${it.snippet}"
-            }
+            val joined = webContext.take(4).joinToString("\n") { "- ${it.title}: ${it.snippet}" }
             "\n\n[நேரடி இணையத் தகவல்கள்]:\n$joined"
-        } else {
-            ""
-        }
+        } else ""
 
-        // Format compact recent conversation history so model ONLY responds to current intent in context
         val recentTurns = history
             .filter { it.sender == MessageSender.USER || it.sender == MessageSender.VEERA }
-            .takeLast(8)
+            .takeLast(6)
         val historyBlock = if (recentTurns.isNotEmpty()) {
             recentTurns.joinToString("\n") { msg ->
                 val who = if (msg.sender == MessageSender.USER) "User" else "VEERA"
-                "$who: ${msg.text.take(260)}"
+                "$who: ${msg.text.take(220)}"
             } + "\n"
-        } else {
-            ""
-        }
+        } else ""
 
         val fullPrompt = "${historyBlock}User: $userPrompt$contextBlock\nVEERA:"
         val errors = mutableListOf<String>()
 
-        // 1. Online Cloud AI (User-selected Gemma 4 / Gemini Helium)
-        if (isOnline && settings.geminiApiKey.isNotBlank()) {
-            val primaryModel = settings.cloudModel.id
-            val modelCandidates = listOf(primaryModel, CloudAiModel.GEMINI_HELIUM.id, CloudAiModel.GEMMA_4_26B.id).distinct()
-            for (modelId in modelCandidates) {
-                val res = callGeminiInteractions(
-                    apiKey = settings.geminiApiKey.trim(),
-                    modelId = modelId,
-                    systemInstruction = systemInstruction,
-                    input = fullPrompt
-                )
-                if (res.ok) return@withContext res
-                errors.add("$modelId: ${res.errorDetail ?: res.text}")
+        suspend fun tryLocalGemma(): BrainReply? {
+            val engine = localGemmaEngine ?: return null
+            if (!engine.isLoaded.value) {
+                val installed = engine.inspectInstalledModel(settings.localGemmaPath) ?: return null
+                val ok = engine.loadModel(installed.absolutePath)
+                if (!ok) {
+                    errors.add("Local Gemma: ${engine.status.value}")
+                    return null
+                }
             }
+            val promptForGemma = "$systemInstruction\n\n$fullPrompt"
+            val result = engine.generate(promptForGemma)
+            return result.fold(
+                onSuccess = { txt -> BrainReply(txt, "LOCAL GEMMA 3 1B (OFFLINE)", ok = true) },
+                onFailure = { e -> errors.add("Local Gemma: ${e.message}"); null }
+            )
         }
 
-        // 2. Local Offline AI (Ollama — e.g. gemma3:4b, gemma3:1b, llama3.2)
-        if (settings.ollamaUrl.isNotBlank()) {
-            val ollamaRes = callOllama(
-                baseUrl = settings.ollamaUrl.trim(),
-                model = settings.ollamaModel.trim().ifEmpty { "gemma3:4b" },
-                systemInstruction = systemInstruction,
-                history = recentTurns,
-                latestPrompt = "$userPrompt$contextBlock"
+        suspend fun tryCloudGemini(): BrainReply? {
+            if (!isOnline || settings.geminiApiKey.isBlank()) return null
+            val candidates = listOf(settings.cloudModel.id, CloudAiModel.GEMINI_HELIUM.id, CloudAiModel.GEMMA_4_26B.id).distinct()
+            for (modelId in candidates) {
+                val res = callGeminiInteractions(settings.geminiApiKey.trim(), modelId, systemInstruction, fullPrompt)
+                if (res.ok) return res
+                errors.add("$modelId: ${res.errorDetail ?: res.text}")
+            }
+            return null
+        }
+
+        suspend fun tryOllama(): BrainReply? {
+            if (settings.ollamaUrl.isBlank()) return null
+            val res = callOllama(
+                settings.ollamaUrl.trim(),
+                settings.ollamaModel.trim().ifEmpty { "gemma3:4b" },
+                systemInstruction,
+                recentTurns,
+                "$userPrompt$contextBlock"
             )
-            if (ollamaRes.ok) return@withContext ollamaRes
-            errors.add("Ollama: ${ollamaRes.errorDetail ?: ollamaRes.text}")
+            if (res.ok) return res
+            errors.add("Ollama: ${res.errorDetail ?: res.text}")
+            return null
+        }
+
+        val order: List<suspend () -> BrainReply?> = when (settings.brainPriority) {
+            AiBrainPriority.LOCAL_GEMMA_FIRST -> listOf(::tryLocalGemma, ::tryCloudGemini, ::tryOllama)
+            AiBrainPriority.CLOUD_FIRST -> listOf(::tryCloudGemini, ::tryLocalGemma, ::tryOllama)
+            AiBrainPriority.OLLAMA_FIRST -> listOf(::tryOllama, ::tryLocalGemma, ::tryCloudGemini)
+        }
+
+        for (step in order) {
+            val reply = step()
+            if (reply != null && reply.ok) return@withContext reply
         }
 
         BrainReply(
             text = "",
             modelLabel = "NONE",
             ok = false,
-            errorDetail = errors.joinToString(" | ").ifBlank { "No AI key or local Ollama server configured." }
+            errorDetail = errors.joinToString(" | ").ifBlank {
+                "No model active. In Control tab, download/import Local Gemma 3 1B OR enter Google AI Studio key OR configure Ollama."
+            }
         )
     }
 
@@ -121,7 +142,6 @@ class HybridAiBrain {
                     })
                 })
             }
-
             conn = (URL(interactionsUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 8000
@@ -131,9 +151,7 @@ class HybridAiBrain {
                 setRequestProperty("x-goog-api-key", apiKey.trim())
             }
             OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload.toString()) }
-            val code = conn.responseCode
-            if (code !in 200..299) return@withContext null
-
+            if (conn.responseCode !in 200..299) return@withContext null
             val body = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
             val steps = JSONObject(body).optJSONArray("steps") ?: return@withContext null
             for (i in steps.length() - 1 downTo 0) {
@@ -172,19 +190,15 @@ class HybridAiBrain {
                 connectTimeout = 2500
                 readTimeout = 3000
             }
-            val code = conn.responseCode
-            if (code !in 200..299) return@withContext "HTTP $code from $cleanUrl"
+            if (conn.responseCode !in 200..299) return@withContext "HTTP ${conn.responseCode}"
             val body = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
             val models = JSONObject(body).optJSONArray("models")
             val names = buildList {
                 if (models != null) {
-                    for (i in 0 until minOf(models.length(), 4)) {
-                        add(models.getJSONObject(i).optString("name"))
-                    }
+                    for (i in 0 until minOf(models.length(), 4)) add(models.getJSONObject(i).optString("name"))
                 }
             }
-            if (names.isEmpty()) "Ollama connected (pull a model e.g. ollama pull gemma3:4b)."
-            else "Connected! Models: ${names.joinToString(", ")}"
+            if (names.isEmpty()) "Connected (run: ollama pull gemma3:4b)" else "Connected! Models: ${names.joinToString(", ")}"
         } catch (e: Exception) {
             "Unreachable (${e.javaClass.simpleName})"
         } finally {
@@ -192,12 +206,7 @@ class HybridAiBrain {
         }
     }
 
-    private fun callGeminiInteractions(
-        apiKey: String,
-        modelId: String,
-        systemInstruction: String,
-        input: String
-    ): BrainReply {
+    private fun callGeminiInteractions(apiKey: String, modelId: String, systemInstruction: String, input: String): BrainReply {
         var conn: HttpURLConnection? = null
         return try {
             val payload = JSONObject().apply {
@@ -218,17 +227,12 @@ class HybridAiBrain {
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val body = stream?.let { BufferedReader(InputStreamReader(it, Charsets.UTF_8)).use { r -> r.readText() } }.orEmpty()
             if (code !in 200..299) {
-                val errMsg = runCatching {
-                    JSONObject(body).optJSONObject("error")?.optString("message")
-                }.getOrNull().orEmpty().ifBlank { body.take(120) }
+                val errMsg = runCatching { JSONObject(body).optJSONObject("error")?.optString("message") }.getOrNull().orEmpty().ifBlank { body.take(120) }
                 return BrainReply("", modelId, ok = false, errorDetail = "HTTP $code ($errMsg)")
             }
             val text = extractOutputText(JSONObject(body))
-            if (text.isNotBlank()) {
-                BrainReply(text.replace(Regex("[*_`#]+"), "").trim(), modelId.uppercase(), ok = true)
-            } else {
-                BrainReply("", modelId, ok = false, errorDetail = "Empty model output")
-            }
+            if (text.isNotBlank()) BrainReply(text.replace(Regex("[*_`#]+"), "").trim(), modelId.uppercase(), ok = true)
+            else BrainReply("", modelId, ok = false, errorDetail = "Empty model output")
         } catch (e: Exception) {
             BrainReply("", modelId, ok = false, errorDetail = e.message ?: "Network error")
         } finally {
@@ -236,38 +240,25 @@ class HybridAiBrain {
         }
     }
 
-    private fun callOllama(
-        baseUrl: String,
-        model: String,
-        systemInstruction: String,
-        history: List<ChatMessage>,
-        latestPrompt: String
-    ): BrainReply {
+    private fun callOllama(baseUrl: String, model: String, systemInstruction: String, history: List<ChatMessage>, latestPrompt: String): BrainReply {
         var conn: HttpURLConnection? = null
         val cleanUrl = baseUrl.trimEnd('/')
         return try {
             val msgs = JSONArray().apply {
-                put(JSONObject().apply {
-                    put("role", "system")
-                    put("content", systemInstruction)
-                })
+                put(JSONObject().apply { put("role", "system"); put("content", systemInstruction) })
                 history.takeLast(6).forEach { msg ->
                     put(JSONObject().apply {
                         put("role", if (msg.sender == MessageSender.USER) "user" else "assistant")
                         put("content", msg.text.take(400))
                     })
                 }
-                put(JSONObject().apply {
-                    put("role", "user")
-                    put("content", latestPrompt)
-                })
+                put(JSONObject().apply { put("role", "user"); put("content", latestPrompt) })
             }
             val payload = JSONObject().apply {
                 put("model", model)
                 put("stream", false)
                 put("messages", msgs)
             }
-            // Short connectTimeout (1500ms) so offline phone never freezes waiting for localhost Ollama
             conn = (URL("$cleanUrl/api/chat").openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 1500
@@ -276,19 +267,12 @@ class HybridAiBrain {
                 setRequestProperty("Content-Type", "application/json")
             }
             OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload.toString()) }
-            val code = conn.responseCode
-            if (code !in 200..299) {
-                return BrainReply("", "OLLAMA", ok = false, errorDetail = "HTTP $code")
-            }
+            if (conn.responseCode !in 200..299) return BrainReply("", "OLLAMA", ok = false, errorDetail = "HTTP ${conn.responseCode}")
             val body = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
             val root = JSONObject(body)
-            val text = root.optJSONObject("message")?.optString("content")?.trim()
-                ?: root.optString("response").trim()
-            if (text.isNotBlank()) {
-                BrainReply(text.replace(Regex("[*_`#]+"), "").trim(), "OLLAMA • $model", ok = true)
-            } else {
-                BrainReply("", "OLLAMA", ok = false, errorDetail = "Empty reply from $model")
-            }
+            val text = root.optJSONObject("message")?.optString("content")?.trim() ?: root.optString("response").trim()
+            if (text.isNotBlank()) BrainReply(text.replace(Regex("[*_`#]+"), "").trim(), "OLLAMA • $model", ok = true)
+            else BrainReply("", "OLLAMA", ok = false, errorDetail = "Empty reply from $model")
         } catch (e: Exception) {
             BrainReply("", "OLLAMA", ok = false, errorDetail = e.javaClass.simpleName)
         } finally {

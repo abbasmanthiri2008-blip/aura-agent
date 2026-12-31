@@ -1,5 +1,6 @@
 package com.aura.agent.ui.components
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -38,6 +39,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.aura.agent.R
 import com.aura.agent.model.AgentState
+import com.aura.agent.model.AvatarEmotion
 import com.aura.agent.ui.theme.AuraColors
 import kotlinx.coroutines.delay
 import java.io.File
@@ -46,30 +48,43 @@ import kotlin.math.abs
 import kotlin.math.sin
 import kotlin.random.Random
 
-private const val FRAME_IDLE = 0
-private const val FRAME_BLINK = 1
-private const val FRAME_HALF = 2
-private const val FRAME_ROUND = 3
-private const val FRAME_OPEN = 4
+private const val F_IDLE = 0
+private const val F_BLINK = 1
+private const val F_HALF = 2
+private const val F_ROUND = 3
+private const val F_OPEN = 4
+private const val F_HAPPY = 5
+private const val F_LAUGH = 6
+private const val F_THINKING = 7
+private const val F_SURPRISED = 8
+private const val F_SERIOUS = 9
 
 @Composable
 fun PhotoRealisticAvatar(
     state: AgentState,
+    emotion: AvatarEmotion,
     audioLevel: Float,
     referencePhotoPath: String?,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
 
-    // Pre-decode all 5 photorealistic pixel-matched lip-sync & blink frames for zero-flicker 60fps switching
-    val builtInFrames = remember(context) {
-        val opts = BitmapFactory.Options().apply { inPreferredConfig = android.graphics.Bitmap.Config.RGB_565 }
+    // Pre-decode all 10 pixel-matched photorealistic emotion + lip-sync + blink frames
+    val frames = remember(context) {
+        val opts = BitmapFactory.Options().apply {
+            inPreferredConfig = Bitmap.Config.RGB_565
+        }
         listOf(
             R.drawable.veera_avatar_portrait,
             R.drawable.veera_frame_blink,
             R.drawable.veera_frame_mouth_half,
             R.drawable.veera_frame_mouth_round,
-            R.drawable.veera_frame_mouth_open
+            R.drawable.veera_frame_mouth_open,
+            R.drawable.veera_emo_happy,
+            R.drawable.veera_emo_laugh,
+            R.drawable.veera_emo_thinking,
+            R.drawable.veera_emo_surprised,
+            R.drawable.veera_emo_serious
         ).map { resId ->
             BitmapFactory.decodeResource(context.resources, resId, opts).asImageBitmap()
         }
@@ -82,19 +97,17 @@ fun PhotoRealisticAvatar(
         } else null
     }
 
-    // Active lip-sync mouth frame (cycles smoothly through closed/half/round/open in sync with speaking!)
-    var activeMouthFrame by remember { mutableIntStateOf(FRAME_IDLE) }
+    var mouthFrame by remember { mutableIntStateOf(F_IDLE) }
     var isBlinking by remember { mutableStateOf(false) }
 
-    // Natural eye blinking cycle (runs in EVERY state!)
+    // Natural human blinking (with occasional double-blink)
     LaunchedEffect(Unit) {
         while (true) {
-            delay(Random.nextLong(2600L, 4800L))
+            delay(Random.nextLong(2500L, 4600L))
             isBlinking = true
             delay(130L)
             isBlinking = false
-            // Occasional double-blink like a real human
-            if (Random.nextFloat() < 0.22f) {
+            if (Random.nextFloat() < 0.25f) {
                 delay(140L)
                 isBlinking = true
                 delay(115L)
@@ -103,106 +116,112 @@ fun PhotoRealisticAvatar(
         }
     }
 
-    // Real syllable lip-sync loop driven by SPEAKING state & audio amplitude
-    LaunchedEffect(state) {
+    // Real expressive lip-sync loop blended with current emotion!
+    LaunchedEffect(state, emotion) {
         if (state == AgentState.SPEAKING) {
+            val emoAnchor = when (emotion) {
+                AvatarEmotion.HAPPY -> F_HAPPY
+                AvatarEmotion.LAUGHING -> F_LAUGH
+                AvatarEmotion.SURPRISED -> F_SURPRISED
+                AvatarEmotion.SERIOUS -> F_SERIOUS
+                AvatarEmotion.THINKING -> F_THINKING
+                AvatarEmotion.NEUTRAL -> F_IDLE
+            }
             val patterns = listOf(
-                listOf(FRAME_HALF, FRAME_OPEN, FRAME_ROUND, FRAME_HALF, FRAME_IDLE),
-                listOf(FRAME_OPEN, FRAME_HALF, FRAME_OPEN, FRAME_ROUND, FRAME_IDLE),
-                listOf(FRAME_ROUND, FRAME_OPEN, FRAME_HALF, FRAME_ROUND, FRAME_HALF)
+                listOf(F_HALF, F_OPEN, F_ROUND, emoAnchor, F_HALF),
+                listOf(F_OPEN, F_HALF, F_OPEN, F_ROUND, emoAnchor),
+                listOf(emoAnchor, F_HALF, F_ROUND, F_OPEN, F_HALF)
             )
-            var step = 0
+            var idx = 0
             while (true) {
-                val pattern = patterns[(step / 5) % patterns.size]
-                val nextFrame = pattern[step % pattern.size]
-                // Respond dynamically to real audio level too
-                activeMouthFrame = when {
-                    audioLevel < 0.14f -> FRAME_IDLE
-                    audioLevel > 0.72f -> FRAME_OPEN
-                    else -> nextFrame
+                val pattern = patterns[(idx / 5) % patterns.size]
+                val candidate = pattern[idx % pattern.size]
+                mouthFrame = when {
+                    audioLevel < 0.14f -> emoAnchor
+                    audioLevel > 0.72f -> if (emotion == AvatarEmotion.LAUGHING) F_LAUGH else F_OPEN
+                    else -> candidate
                 }
-                step++
-                delay(Random.nextLong(75L, 125L))
+                idx++
+                delay(Random.nextLong(80L, 130L))
             }
         } else {
-            activeMouthFrame = FRAME_IDLE
+            mouthFrame = when {
+                state == AgentState.THINKING || state == AgentState.SEARCHING -> F_THINKING
+                state == AgentState.AWAITING_APPROVAL || state == AgentState.ERROR -> F_SERIOUS
+                else -> when (emotion) {
+                    AvatarEmotion.HAPPY -> F_HAPPY
+                    AvatarEmotion.LAUGHING -> F_LAUGH
+                    AvatarEmotion.THINKING -> F_THINKING
+                    AvatarEmotion.SURPRISED -> F_SURPRISED
+                    AvatarEmotion.SERIOUS -> F_SERIOUS
+                    AvatarEmotion.NEUTRAL -> F_IDLE
+                }
+            }
         }
     }
 
-    val displayedFrameIndex = when {
-        state != AgentState.SPEAKING && isBlinking -> FRAME_BLINK
-        state == AgentState.SPEAKING && isBlinking && activeMouthFrame == FRAME_IDLE -> FRAME_BLINK
-        else -> activeMouthFrame
+    val activeFrameIndex = when {
+        isBlinking && state != AgentState.SPEAKING && emotion == AvatarEmotion.NEUTRAL -> F_BLINK
+        isBlinking && state == AgentState.LISTENING -> F_BLINK
+        isBlinking && mouthFrame == F_IDLE -> F_BLINK
+        else -> mouthFrame
     }
 
     val rimTarget = when (state) {
-        AgentState.IDLE -> AuraColors.HologramCyan
+        AgentState.IDLE -> when (emotion) {
+            AvatarEmotion.HAPPY, AvatarEmotion.LAUGHING -> AuraColors.NeonEmerald
+            AvatarEmotion.SURPRISED -> AuraColors.ActionAmber
+            AvatarEmotion.SERIOUS -> AuraColors.AlertCoral
+            AvatarEmotion.THINKING -> AuraColors.ThinkViolet
+            AvatarEmotion.NEUTRAL -> AuraColors.HologramCyan
+        }
         AgentState.LISTENING -> AuraColors.NeonEmerald
         AgentState.THINKING -> AuraColors.ThinkViolet
         AgentState.SEARCHING -> AuraColors.ElectricBlue
         AgentState.SPEAKING -> AuraColors.HologramBright
-        AgentState.EXECUTING -> AuraColors.ActionAmber
-        AgentState.AWAITING_APPROVAL -> AuraColors.ActionAmber
+        AgentState.EXECUTING, AgentState.AWAITING_APPROVAL -> AuraColors.ActionAmber
         AgentState.ERROR -> AuraColors.AlertCoral
     }
-    val rimColor by animateColorAsState(rimTarget, tween(420), label = "rimColor")
+    val rimColor by animateColorAsState(rimTarget, tween(400), label = "rimColor")
 
-    val loop = rememberInfiniteTransition(label = "photoMotion")
-    val breath by loop.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(3400, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "breath"
-    )
-    val headTilt by loop.animateFloat(
-        initialValue = -1.2f,
-        targetValue = 1.2f,
-        animationSpec = infiniteRepeatable(tween(if (state == AgentState.SPEAKING) 2000 else 5800, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "headTilt"
-    )
-    val driftX by loop.animateFloat(
-        initialValue = -5f,
-        targetValue = 5f,
-        animationSpec = infiniteRepeatable(tween(6400, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "driftX"
-    )
-    val wavePhase by loop.animateFloat(
-        initialValue = 0f,
-        targetValue = (2.0 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(tween(1400, easing = LinearEasing)),
-        label = "wavePhase"
-    )
+    val loop = rememberInfiniteTransition(label = "emoMotion")
+    val breath by loop.animateFloat(0f, 1f, infiniteRepeatable(tween(3400, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "breath")
+    val nodTilt by loop.animateFloat(-1.3f, 1.3f, infiniteRepeatable(tween(if (state == AgentState.SPEAKING) 1900 else 5600, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "nodTilt")
+    val driftX by loop.animateFloat(-5f, 5f, infiniteRepeatable(tween(6400, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "driftX")
+    val wavePhase by loop.animateFloat(0f, (2.0 * PI).toFloat(), infiniteRepeatable(tween(1300, easing = LinearEasing)), label = "wavePhase")
 
     val lvl = audioLevel.coerceIn(0f, 1f)
-    val speakBounce = if (state == AgentState.SPEAKING) lvl * 4f else 0f
-    val dynamicScale = 1.03f + breath * 0.015f + (if (state == AgentState.SPEAKING) lvl * 0.012f else 0f)
-    val dynamicTilt = when (state) {
-        AgentState.SPEAKING -> headTilt * (0.75f + lvl * 0.65f)
-        AgentState.LISTENING -> headTilt * 0.45f - 0.5f
-        AgentState.THINKING -> headTilt * 0.35f + 0.8f
-        else -> headTilt * 0.25f
+    val emotionBounce = when {
+        state == AgentState.SPEAKING -> lvl * 4.5f
+        emotion == AvatarEmotion.LAUGHING -> breath * 6f
+        else -> 0f
+    }
+    val dynamicScale = 1.03f + breath * 0.015f + (if (state == AgentState.SPEAKING) lvl * 0.014f else 0f)
+    val dynamicTilt = when {
+        state == AgentState.SPEAKING -> nodTilt * (0.85f + lvl * 0.65f)
+        emotion == AvatarEmotion.THINKING || state == AgentState.THINKING -> 1.4f + nodTilt * 0.35f
+        emotion == AvatarEmotion.SURPRISED -> -0.6f
+        state == AgentState.LISTENING -> -0.7f + nodTilt * 0.4f
+        else -> nodTilt * 0.25f
     }
 
     Box(modifier = modifier.fillMaxSize()) {
-        val imageModifier = Modifier
-            .fillMaxSize()
-            .graphicsLayer {
-                scaleX = dynamicScale
-                scaleY = dynamicScale
-                translationY = -breath * 5f - speakBounce
-                translationX = driftX * (if (state == AgentState.SPEAKING) 1.1f else 0.55f)
-                rotationZ = dynamicTilt
-            }
-
         Image(
-            bitmap = customBitmap ?: builtInFrames[displayedFrameIndex],
-            contentDescription = "VEERA animated talking avatar",
+            bitmap = customBitmap ?: frames[activeFrameIndex],
+            contentDescription = "VEERA expressive avatar",
             contentScale = ContentScale.Crop,
             alignment = Alignment.TopCenter,
-            modifier = imageModifier
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = dynamicScale
+                    scaleY = dynamicScale
+                    translationY = -breath * 5f - emotionBounce
+                    translationX = driftX * (if (state == AgentState.SPEAKING) 1.15f else 0.55f)
+                    rotationZ = dynamicTilt
+                }
         )
 
-        // Clean studio edge vignette
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -217,7 +236,6 @@ fun PhotoRealisticAvatar(
                 )
         )
 
-        // Subtle rim-light aura synced to mood/state
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -226,14 +244,13 @@ fun PhotoRealisticAvatar(
                         colors = listOf(
                             Color.Transparent,
                             Color.Transparent,
-                            rimColor.copy(alpha = if (state == AgentState.SPEAKING || state == AgentState.LISTENING) 0.14f + lvl * 0.16f else 0.07f)
+                            rimColor.copy(alpha = if (state == AgentState.SPEAKING || state == AgentState.LISTENING) 0.15f + lvl * 0.16f else 0.08f)
                         ),
                         radius = 1200f
                     )
                 )
         )
 
-        // Subtle voice level strip below shoulders
         if (state == AgentState.SPEAKING || state == AgentState.LISTENING || state == AgentState.THINKING || state == AgentState.SEARCHING) {
             Canvas(
                 modifier = Modifier

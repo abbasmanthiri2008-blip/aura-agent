@@ -3,6 +3,7 @@ package com.aura.agent.data
 import android.content.Context
 import android.net.Uri
 import com.aura.agent.model.AgentSettings
+import com.aura.agent.model.AiBrainPriority
 import com.aura.agent.model.AvatarStyle
 import com.aura.agent.model.CloudAiModel
 import com.aura.agent.model.GeminiVoice
@@ -24,6 +25,9 @@ class LocalMemoryStore(private val context: Context) {
         val avatarName = prefs.getString("avatar_style", AvatarStyle.PHOTOREALISTIC.name) ?: AvatarStyle.PHOTOREALISTIC.name
         val avatarStyle = runCatching { AvatarStyle.valueOf(avatarName) }.getOrDefault(AvatarStyle.PHOTOREALISTIC)
 
+        val priorityName = prefs.getString("brain_priority", AiBrainPriority.LOCAL_GEMMA_FIRST.name) ?: AiBrainPriority.LOCAL_GEMMA_FIRST.name
+        val brainPriority = runCatching { AiBrainPriority.valueOf(priorityName) }.getOrDefault(AiBrainPriority.LOCAL_GEMMA_FIRST)
+
         val cloudName = prefs.getString("cloud_model", CloudAiModel.GEMMA_4_26B.name) ?: CloudAiModel.GEMMA_4_26B.name
         val cloudModel = runCatching { CloudAiModel.valueOf(cloudName) }.getOrDefault(CloudAiModel.GEMMA_4_26B)
 
@@ -32,6 +36,9 @@ class LocalMemoryStore(private val context: Context) {
 
         val savedPhoto = prefs.getString("reference_photo_path", null)
         val validPhoto = savedPhoto?.takeIf { File(it).exists() }
+
+        val savedGemma = prefs.getString("local_gemma_path", null)
+        val validGemma = savedGemma?.takeIf { File(it).exists() }
 
         return AgentSettings(
             speakResponses = prefs.getBoolean("speak_responses", true),
@@ -42,7 +49,11 @@ class LocalMemoryStore(private val context: Context) {
             voiceLanguage = language,
             avatarStyle = avatarStyle,
             referencePhotoPath = validPhoto,
+            museTalkServerUrl = prefs.getString("musetalk_server_url", "") ?: "",
+            museTalkApiKey = prefs.getString("musetalk_api_key", "") ?: "",
             selectedLocalVoiceName = prefs.getString("local_voice_name", null),
+            brainPriority = brainPriority,
+            localGemmaPath = validGemma,
             geminiApiKey = prefs.getString("gemini_api_key", "") ?: "",
             cloudModel = cloudModel,
             useGeminiTts = prefs.getBoolean("use_gemini_tts", false),
@@ -63,7 +74,11 @@ class LocalMemoryStore(private val context: Context) {
             .putString("voice_language", settings.voiceLanguage.name)
             .putString("avatar_style", settings.avatarStyle.name)
             .putString("reference_photo_path", settings.referencePhotoPath)
+            .putString("musetalk_server_url", settings.museTalkServerUrl.trim())
+            .putString("musetalk_api_key", settings.museTalkApiKey.trim())
             .putString("local_voice_name", settings.selectedLocalVoiceName)
+            .putString("brain_priority", settings.brainPriority.name)
+            .putString("local_gemma_path", settings.localGemmaPath)
             .putString("gemini_api_key", settings.geminiApiKey.trim())
             .putString("cloud_model", settings.cloudModel.name)
             .putBoolean("use_gemini_tts", settings.useGeminiTts)
@@ -104,13 +119,7 @@ class LocalMemoryStore(private val context: Context) {
             buildList {
                 for (i in 0 until array.length()) {
                     val obj = array.getJSONObject(i)
-                    add(
-                        NoteItem(
-                            id = obj.optString("id"),
-                            content = obj.optString("content"),
-                            createdAt = obj.optLong("createdAt")
-                        )
-                    )
+                    add(NoteItem(obj.optString("id"), obj.optString("content"), obj.optLong("createdAt")))
                 }
             }
         } catch (_: Exception) {
@@ -125,13 +134,11 @@ class LocalMemoryStore(private val context: Context) {
     private fun saveNotes(notes: List<NoteItem>) {
         val array = JSONArray()
         notes.take(100).forEach { note ->
-            array.put(
-                JSONObject().apply {
-                    put("id", note.id)
-                    put("content", note.content)
-                    put("createdAt", note.createdAt)
-                }
-            )
+            array.put(JSONObject().apply {
+                put("id", note.id)
+                put("content", note.content)
+                put("createdAt", note.createdAt)
+            })
         }
         prefs.edit().putString("notes_json", array.toString()).apply()
     }
