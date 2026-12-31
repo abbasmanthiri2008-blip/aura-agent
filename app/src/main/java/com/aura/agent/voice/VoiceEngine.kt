@@ -2,6 +2,7 @@ package com.aura.agent.voice
 
 import android.content.Context
 import android.content.Intent
+import android.media.MediaPlayer
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -10,6 +11,9 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
+import com.aura.agent.ai.HybridAiBrain
+import com.aura.agent.model.GeminiVoice
 import com.aura.agent.model.VoiceLanguage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +24,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.io.File
+import java.io.FileOutputStream
 import java.util.Locale
 import java.util.UUID
 import kotlin.random.Random
@@ -27,6 +33,7 @@ import kotlin.random.Random
 class VoiceEngine(
     private val context: Context,
     private val scope: CoroutineScope,
+    private val hybridBrain: HybridAiBrain,
     private val onRecognizedText: (String) -> Unit,
     private val onSpeechFinished: () -> Unit,
     private val onVoiceError: (String) -> Unit
@@ -35,6 +42,7 @@ class VoiceEngine(
     private val mainHandler = Handler(Looper.getMainLooper())
     private var speechRecognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
+    private var mediaPlayer: MediaPlayer? = null
     private var ttsReady = false
     private var lipSyncJob: Job? = null
     private var restartRunnable: Runnable? = null
@@ -55,9 +63,16 @@ class VoiceEngine(
     private val _audioLevel = MutableStateFlow(0f)
     val audioLevel: StateFlow<Float> = _audioLevel.asStateFlow()
 
-    private var speechRate = 1.0f
-    private var speechPitch = 1.05f
-    private var voiceLanguage: VoiceLanguage = VoiceLanguage.AUTO
+    private val _availableLocalVoices = MutableStateFlow<List<String>>(emptyList())
+    val availableLocalVoices: StateFlow<List<String>> = _availableLocalVoices.asStateFlow()
+
+    private var speechRate = 0.96f
+    private var speechPitch = 0.88f
+    private var voiceLanguage: VoiceLanguage = VoiceLanguage.TAMIL_IN
+    private var selectedLocalVoiceName: String? = null
+    private var geminiApiKey: String = ""
+    private var useGeminiTts: Boolean = false
+    private var geminiVoice: GeminiVoice = GeminiVoice.CHARON
 
     init {
         tts = TextToSpeech(context.applicationContext, this)
@@ -66,7 +81,8 @@ class VoiceEngine(
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
             ttsReady = true
-            applyTtsLocale(preferTamil = voiceLanguage == VoiceLanguage.TAMIL_IN)
+            refreshAvailableVoices()
+            applyPreferredLocalVoice(preferTamil = voiceLanguage != VoiceLanguage.ENGLISH_IN)
             tts?.setSpeechRate(speechRate)
             tts?.setPitch(speechPitch)
             tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
@@ -95,8 +111,48 @@ class VoiceEngine(
         }
     }
 
-    private fun applyTtsLocale(preferTamil: Boolean) {
+    private fun refreshAvailableVoices() {
         val engine = tts ?: return
+        val names = runCatching {
+            engine.voices
+                ?.filter {
+                    val lang = it.locale.language.lowercase()
+                    lang == "ta" || (lang == "en" && it.locale.country.equals("IN", true))
+                }
+                ?.sortedBy { it.name }
+                ?.map { it.name }
+                .orEmpty()
+        }.getOrDefault(emptyList())
+        _availableLocalVoices.value = names
+    }
+
+    private fun applyPreferredLocalVoice(preferTamil: Boolean) {
+        val engine = tts ?: return
+        val voices = runCatching { engine.voices?.toList().orEmpty() }.getOrDefault(emptyList())
+
+        // 1. User-selected local voice if present
+        if (!selectedLocalVoiceName.isNullOrBlank()) {
+            val match = voices.firstOrNull { it.name == selectedLocalVoiceName }
+            if (match != null) {
+                engine.voice = match
+                return
+            }
+        }
+
+        // 2. Smart auto-pick for deep Tamil / Indian English Male Voice
+        val targetLang = if (preferTamil) "ta" else "en"
+        val matching = voices.filter { it.locale.language.equals(targetLang, true) }
+        val maleCandidate = matching.firstOrNull { v ->
+            val n = v.name.lowercase()
+            n.contains("male") || n.contains("tab") || n.contains("tad") || n.contains("inm") || n.contains("end")
+        } ?: matching.firstOrNull()
+
+        if (maleCandidate != null) {
+            engine.voice = maleCandidate
+            return
+        }
+
+        // 3. Locale fallback
         val candidates = if (preferTamil) {
             listOf(Locale("ta", "IN"), Locale("en", "IN"), Locale.US)
         } else {
@@ -110,14 +166,26 @@ class VoiceEngine(
         }
     }
 
-    fun updateVoiceTuning(rate: Float, pitch: Float, language: VoiceLanguage) {
+    fun updateVoiceTuning(
+        rate: Float,
+        pitch: Float,
+        language: VoiceLanguage,
+        localVoiceName: String?,
+        apiKey: String,
+        geminiTtsEnabled: Boolean,
+        gVoice: GeminiVoice
+    ) {
         speechRate = rate.coerceIn(0.6f, 1.8f)
         speechPitch = pitch.coerceIn(0.6f, 1.6f)
         voiceLanguage = language
+        selectedLocalVoiceName = localVoiceName
+        geminiApiKey = apiKey.trim()
+        useGeminiTts = geminiTtsEnabled
+        geminiVoice = gVoice
         tts?.setSpeechRate(speechRate)
         tts?.setPitch(speechPitch)
         if (ttsReady) {
-            applyTtsLocale(preferTamil = language == VoiceLanguage.TAMIL_IN)
+            applyPreferredLocalVoice(preferTamil = language != VoiceLanguage.ENGLISH_IN)
         }
     }
 
@@ -151,10 +219,7 @@ class VoiceEngine(
             }
 
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(
-                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-                )
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, langCode)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, langCode)
@@ -220,17 +285,74 @@ class VoiceEngine(
 
     fun speak(text: String) {
         val cleaned = text.replace(Regex("[*_`#]+"), "").take(900).trim()
-        // Never listen while speaking to avoid echo loop
         mainHandler.post {
             cancelScheduledRestart()
             stopListeningInternal()
         }
-        if (cleaned.isEmpty() || !ttsReady) {
+        if (cleaned.isEmpty()) {
+            mainHandler.post { onSpeechFinished() }
+            return
+        }
+
+        // Priority 1: Google AI Studio Gemini TTS (deep informative male voice Charon/Orus/Fenrir)
+        if (useGeminiTts && geminiApiKey.isNotBlank()) {
+            scope.launch(Dispatchers.IO) {
+                val wavBytes = hybridBrain.synthesizeGeminiSpeech(cleaned, geminiApiKey, geminiVoice)
+                if (wavBytes != null && wavBytes.size > 100) {
+                    playWavBytes(wavBytes)
+                } else {
+                    speakLocalTts(cleaned)
+                }
+            }
+            return
+        }
+
+        speakLocalTts(cleaned)
+    }
+
+    private fun playWavBytes(wavBytes: ByteArray) {
+        try {
+            val tmp = File(context.cacheDir, "veera_tts_${System.currentTimeMillis()}.wav")
+            FileOutputStream(tmp).use { it.write(wavBytes) }
+            mainHandler.post {
+                stopMediaPlayer()
+                mediaPlayer = MediaPlayer().apply {
+                    setDataSource(tmp.absolutePath)
+                    setOnPreparedListener { mp ->
+                        _isSpeaking.value = true
+                        startLipSyncPulse()
+                        mp.start()
+                    }
+                    setOnCompletionListener {
+                        stopLipSyncPulse()
+                        _isSpeaking.value = false
+                        tmp.delete()
+                        stopMediaPlayer()
+                        onSpeechFinished()
+                    }
+                    setOnErrorListener { _, _, _ ->
+                        stopLipSyncPulse()
+                        _isSpeaking.value = false
+                        tmp.delete()
+                        stopMediaPlayer()
+                        onSpeechFinished()
+                        true
+                    }
+                    prepareAsync()
+                }
+            }
+        } catch (_: Exception) {
+            speakLocalTts(" ")
+        }
+    }
+
+    private fun speakLocalTts(cleaned: String) {
+        if (!ttsReady) {
             mainHandler.post { onSpeechFinished() }
             return
         }
         val containsTamil = cleaned.any { it in '\u0B80'..'\u0BFF' }
-        applyTtsLocale(preferTamil = containsTamil || voiceLanguage == VoiceLanguage.TAMIL_IN)
+        applyPreferredLocalVoice(preferTamil = containsTamil || voiceLanguage == VoiceLanguage.TAMIL_IN)
         mainHandler.post {
             val id = UUID.randomUUID().toString()
             tts?.speak(cleaned, TextToSpeech.QUEUE_FLUSH, null, id)
@@ -239,8 +361,18 @@ class VoiceEngine(
 
     fun stopSpeaking() {
         stopLipSyncPulse()
+        stopMediaPlayer()
         tts?.stop()
         _isSpeaking.value = false
+    }
+
+    private fun stopMediaPlayer() {
+        try {
+            mediaPlayer?.stop()
+            mediaPlayer?.release()
+        } catch (_: Exception) {
+        }
+        mediaPlayer = null
     }
 
     private fun startLipSyncPulse() {
@@ -292,7 +424,6 @@ class VoiceEngine(
                     when (error) {
                         SpeechRecognizer.ERROR_NO_MATCH,
                         SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
-                            // Silence during an active video call: silently keep listening
                             if (keepListeningInCall && !isMicMuted && !_isSpeaking.value) {
                                 scheduleRestart(380L)
                             }
@@ -304,34 +435,23 @@ class VoiceEngine(
                                 scheduleRestart(550L)
                             }
                         }
-                        SpeechRecognizer.ERROR_CLIENT -> {
-                            // Usually caused by intentional cancel()
-                        }
+                        SpeechRecognizer.ERROR_CLIENT -> {}
                         SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
                             onVoiceError("Microphone permission is required for voice calls.")
                         }
                         SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
                         SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> {
                             if (voiceLanguage == VoiceLanguage.TAMIL_IN) {
-                                onVoiceError("Tamil voice pack is missing on this phone. Switching to Auto language.")
                                 voiceLanguage = VoiceLanguage.AUTO
                                 if (keepListeningInCall && !isMicMuted) scheduleRestart(600L)
                             }
                         }
                         SpeechRecognizer.ERROR_NETWORK,
                         SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> {
-                            if (keepListeningInCall && !isMicMuted) {
-                                scheduleRestart(1200L)
-                            } else {
-                                onVoiceError("Speech service had a network timeout. Retrying when you speak.")
-                            }
+                            if (keepListeningInCall && !isMicMuted) scheduleRestart(1200L)
                         }
                         else -> {
-                            if (keepListeningInCall && !isMicMuted) {
-                                scheduleRestart(900L)
-                            } else {
-                                onVoiceError("Voice input error ($error).")
-                            }
+                            if (keepListeningInCall && !isMicMuted) scheduleRestart(900L)
                         }
                     }
                 }

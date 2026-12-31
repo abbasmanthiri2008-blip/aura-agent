@@ -3,13 +3,14 @@ package com.aura.agent.model
 import java.util.UUID
 
 enum class AgentState(val label: String) {
-    IDLE("Ready"),
-    LISTENING("Listening"),
-    THINKING("Thinking"),
-    SEARCHING("Searching web"),
-    SPEAKING("Speaking"),
-    EXECUTING("Controlling phone"),
-    ERROR("Attention")
+    IDLE("தயார்"),
+    LISTENING("கேட்கிறேன்"),
+    THINKING("சிந்திக்கிறேன்"),
+    SEARCHING("தேடுகிறேன்"),
+    SPEAKING("பேசுகிறேன்"),
+    EXECUTING("செயல்படுத்துகிறேன்"),
+    AWAITING_APPROVAL("அனுமதி தேவை"),
+    ERROR("கவனம்")
 }
 
 enum class MessageSender {
@@ -19,10 +20,32 @@ enum class MessageSender {
 }
 
 enum class VoiceLanguage(val code: String, val label: String, val shortLabel: String) {
-    AUTO("", "Auto (EN / தமிழ்)", "AUTO"),
-    ENGLISH_IN("en-IN", "English (India)", "EN"),
-    TAMIL_IN("ta-IN", "தமிழ் (Tamil)", "தமிழ்")
+    TAMIL_IN("ta-IN", "தமிழ் (Tamil)", "தமிழ்"),
+    AUTO("", "Auto (தமிழ் / EN)", "AUTO"),
+    ENGLISH_IN("en-IN", "English (India)", "EN")
 }
+
+enum class AvatarStyle(val label: String) {
+    PHOTOREALISTIC("மனித அவதார் (Photo)"),
+    HOLOGRAM("ஹாலோகிராம் (Holo)")
+}
+
+enum class GeminiVoice(val id: String, val label: String) {
+    CHARON("Charon", "Charon — ஆழமான ஆண் குரல்"),
+    ORUS("Orus", "Orus — தெளிவான ஆண் குரல்"),
+    FENRIR("Fenrir", "Fenrir — வலிமையான ஆண் குரல்"),
+    PUCK("Puck", "Puck — நட்பான ஆண் குரல்"),
+    KORE("Kore", "Kore — மென்மையான பெண் குரல்")
+}
+
+data class PendingSecurityAction(
+    val id: String = UUID.randomUUID().toString(),
+    val category: String,
+    val title: String,
+    val detail: String,
+    val commandText: String,
+    val execute: suspend () -> String
+)
 
 data class SearchResultItem(
     val title: String,
@@ -45,6 +68,7 @@ data class ChatMessage(
     val text: String,
     val timestamp: Long = System.currentTimeMillis(),
     val badge: String? = null,
+    val reasoningTrace: String? = null,
     val searchResults: List<SearchResultItem> = emptyList(),
     val actionHint: String? = null
 )
@@ -71,10 +95,19 @@ data class NoteItem(
 data class AgentSettings(
     val speakResponses: Boolean = true,
     val autoListen: Boolean = true,
-    val speechRate: Float = 1.0f,
-    val speechPitch: Float = 1.05f,
+    val speechRate: Float = 0.96f,
+    val speechPitch: Float = 0.88f, // Deep informative male tone by default
     val defaultCity: String = "Chennai",
-    val voiceLanguage: VoiceLanguage = VoiceLanguage.AUTO
+    val voiceLanguage: VoiceLanguage = VoiceLanguage.TAMIL_IN,
+    val avatarStyle: AvatarStyle = AvatarStyle.PHOTOREALISTIC,
+    val referencePhotoPath: String? = null,
+    val selectedLocalVoiceName: String? = null,
+    val geminiApiKey: String = "",
+    val useGeminiTts: Boolean = false,
+    val geminiVoice: GeminiVoice = GeminiVoice.CHARON,
+    val ollamaUrl: String = "http://127.0.0.1:11434",
+    val ollamaModel: String = "llama3.2",
+    val customMasterPrompt: String = ""
 )
 
 data class PermissionStatus(

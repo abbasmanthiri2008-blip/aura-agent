@@ -1,26 +1,50 @@
 package com.aura.agent.data
 
 import android.content.Context
+import android.net.Uri
 import com.aura.agent.model.AgentSettings
+import com.aura.agent.model.AvatarStyle
+import com.aura.agent.model.GeminiVoice
 import com.aura.agent.model.NoteItem
 import com.aura.agent.model.VoiceLanguage
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 
-class LocalMemoryStore(context: Context) {
+class LocalMemoryStore(private val context: Context) {
 
     private val prefs = context.applicationContext.getSharedPreferences("veera_memory_prefs", Context.MODE_PRIVATE)
 
     fun loadSettings(): AgentSettings {
-        val langName = prefs.getString("voice_language", VoiceLanguage.AUTO.name) ?: VoiceLanguage.AUTO.name
-        val language = runCatching { VoiceLanguage.valueOf(langName) }.getOrDefault(VoiceLanguage.AUTO)
+        val langName = prefs.getString("voice_language", VoiceLanguage.TAMIL_IN.name) ?: VoiceLanguage.TAMIL_IN.name
+        val language = runCatching { VoiceLanguage.valueOf(langName) }.getOrDefault(VoiceLanguage.TAMIL_IN)
+
+        val avatarName = prefs.getString("avatar_style", AvatarStyle.PHOTOREALISTIC.name) ?: AvatarStyle.PHOTOREALISTIC.name
+        val avatarStyle = runCatching { AvatarStyle.valueOf(avatarName) }.getOrDefault(AvatarStyle.PHOTOREALISTIC)
+
+        val gVoiceName = prefs.getString("gemini_voice", GeminiVoice.CHARON.name) ?: GeminiVoice.CHARON.name
+        val geminiVoice = runCatching { GeminiVoice.valueOf(gVoiceName) }.getOrDefault(GeminiVoice.CHARON)
+
+        val savedPhoto = prefs.getString("reference_photo_path", null)
+        val validPhoto = savedPhoto?.takeIf { File(it).exists() }
+
         return AgentSettings(
             speakResponses = prefs.getBoolean("speak_responses", true),
             autoListen = prefs.getBoolean("auto_listen", true),
-            speechRate = prefs.getFloat("speech_rate", 1.0f),
-            speechPitch = prefs.getFloat("speech_pitch", 1.05f),
+            speechRate = prefs.getFloat("speech_rate", 0.96f),
+            speechPitch = prefs.getFloat("speech_pitch", 0.88f),
             defaultCity = prefs.getString("default_city", "Chennai") ?: "Chennai",
-            voiceLanguage = language
+            voiceLanguage = language,
+            avatarStyle = avatarStyle,
+            referencePhotoPath = validPhoto,
+            selectedLocalVoiceName = prefs.getString("local_voice_name", null),
+            geminiApiKey = prefs.getString("gemini_api_key", "") ?: "",
+            useGeminiTts = prefs.getBoolean("use_gemini_tts", false),
+            geminiVoice = geminiVoice,
+            ollamaUrl = prefs.getString("ollama_url", "http://127.0.0.1:11434") ?: "http://127.0.0.1:11434",
+            ollamaModel = prefs.getString("ollama_model", "llama3.2") ?: "llama3.2",
+            customMasterPrompt = prefs.getString("custom_master_prompt", "") ?: ""
         )
     }
 
@@ -32,7 +56,31 @@ class LocalMemoryStore(context: Context) {
             .putFloat("speech_pitch", settings.speechPitch)
             .putString("default_city", settings.defaultCity.trim().ifEmpty { "Chennai" })
             .putString("voice_language", settings.voiceLanguage.name)
+            .putString("avatar_style", settings.avatarStyle.name)
+            .putString("reference_photo_path", settings.referencePhotoPath)
+            .putString("local_voice_name", settings.selectedLocalVoiceName)
+            .putString("gemini_api_key", settings.geminiApiKey.trim())
+            .putBoolean("use_gemini_tts", settings.useGeminiTts)
+            .putString("gemini_voice", settings.geminiVoice.name)
+            .putString("ollama_url", settings.ollamaUrl.trim())
+            .putString("ollama_model", settings.ollamaModel.trim().ifEmpty { "llama3.2" })
+            .putString("custom_master_prompt", settings.customMasterPrompt)
             .apply()
+    }
+
+    fun saveReferencePhotoFromUri(uri: Uri): String? {
+        return try {
+            val dir = File(context.filesDir, "avatar").apply { mkdirs() }
+            val dest = File(dir, "veera_ref_photo.jpg")
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(dest).use { output ->
+                    input.copyTo(output)
+                }
+            }
+            if (dest.exists() && dest.length() > 0L) dest.absolutePath else null
+        } catch (_: Exception) {
+            null
+        }
     }
 
     fun addNote(content: String): NoteItem {

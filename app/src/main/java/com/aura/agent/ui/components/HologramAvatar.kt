@@ -56,6 +56,7 @@ fun HologramAvatar(
         AgentState.SEARCHING -> AuraColors.ElectricBlue to AuraColors.HologramCyan
         AgentState.SPEAKING -> AuraColors.HologramBright to AuraColors.ElectricBlue
         AgentState.EXECUTING -> AuraColors.ActionAmber to AuraColors.HologramCyan
+        AgentState.AWAITING_APPROVAL -> AuraColors.ActionAmber to AuraColors.HologramBright
         AgentState.ERROR -> AuraColors.AlertCoral to Color(0xFFFF8A80)
     }
 
