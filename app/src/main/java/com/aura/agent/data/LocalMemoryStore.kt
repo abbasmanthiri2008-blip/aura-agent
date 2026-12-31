@@ -3,20 +3,24 @@ package com.aura.agent.data
 import android.content.Context
 import com.aura.agent.model.AgentSettings
 import com.aura.agent.model.NoteItem
+import com.aura.agent.model.VoiceLanguage
 import org.json.JSONArray
 import org.json.JSONObject
 
 class LocalMemoryStore(context: Context) {
 
-    private val prefs = context.applicationContext.getSharedPreferences("aura_memory_prefs", Context.MODE_PRIVATE)
+    private val prefs = context.applicationContext.getSharedPreferences("veera_memory_prefs", Context.MODE_PRIVATE)
 
     fun loadSettings(): AgentSettings {
+        val langName = prefs.getString("voice_language", VoiceLanguage.AUTO.name) ?: VoiceLanguage.AUTO.name
+        val language = runCatching { VoiceLanguage.valueOf(langName) }.getOrDefault(VoiceLanguage.AUTO)
         return AgentSettings(
             speakResponses = prefs.getBoolean("speak_responses", true),
-            autoListen = prefs.getBoolean("auto_listen", false),
+            autoListen = prefs.getBoolean("auto_listen", true),
             speechRate = prefs.getFloat("speech_rate", 1.0f),
             speechPitch = prefs.getFloat("speech_pitch", 1.05f),
-            defaultCity = prefs.getString("default_city", "Mumbai") ?: "Mumbai"
+            defaultCity = prefs.getString("default_city", "Chennai") ?: "Chennai",
+            voiceLanguage = language
         )
     }
 
@@ -26,7 +30,8 @@ class LocalMemoryStore(context: Context) {
             .putBoolean("auto_listen", settings.autoListen)
             .putFloat("speech_rate", settings.speechRate)
             .putFloat("speech_pitch", settings.speechPitch)
-            .putString("default_city", settings.defaultCity.trim().ifEmpty { "Mumbai" })
+            .putString("default_city", settings.defaultCity.trim().ifEmpty { "Chennai" })
+            .putString("voice_language", settings.voiceLanguage.name)
             .apply()
     }
 

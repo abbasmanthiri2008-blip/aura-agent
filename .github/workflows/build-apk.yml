@@ -35,27 +35,35 @@ jobs:
       - name: Build Debug APK
         run: |
           gradle assembleDebug --no-daemon
-          cp app/build/outputs/apk/debug/app-debug.apk aura-agent-debug.apk
+          cp app/build/outputs/apk/debug/app-debug.apk veera-agent-v2.apk
 
-      - name: Upload AURA Debug APK Artifact
+      - name: Upload VEERA v2 Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: aura-agent-debug-apk
-          path: aura-agent-debug.apk
+          name: veera-agent-v2-apk
+          path: veera-agent-v2.apk
 
-      - name: Publish APK to GitHub Release v1.0.0
+      - name: Publish APK to GitHub Release v2.0.0
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view v1.0.0 >/dev/null 2>&1; then
-            gh release upload v1.0.0 aura-agent-debug.apk --clobber
+          if gh release view v2.0.0 >/dev/null 2>&1; then
+            gh release upload v2.0.0 veera-agent-v2.apk --clobber
           else
-            gh release create v1.0.0 aura-agent-debug.apk \
-              --title "AURA Agent v1.0.0 (Android APK)" \
-              --notes "100% free native Android personal AI agent with glowing hologram avatar, voice I/O, Accessibility phone control, Notification Reader, app launcher, and DuckDuckGo/Wikipedia/Open-Meteo web search — no API key required.
+            gh release create v2.0.0 veera-agent-v2.apk \
+              --latest \
+              --title "வீரா (VEERA) v2.0.0 — WhatsApp Video-Call AI Agent" \
+              --notes "Major upgrade fixing internet/web search and adding a real-time WhatsApp-style video call experience!
+
+          ### What's New in v2.0.0
+          - **Renamed to வீரா (VEERA)** with Tamil (`ta-IN`) + English (`en-IN`) voice & Auto language mode.
+          - **Fixed Internet / Web Search:** Replaced broken DuckDuckGo HTML scraping & 404 REST summaries with verified **Google News RSS (India EN + தமிழ்)**, **Wikipedia Extracts API (EN + தமிழ்)**, **Bing Web Search RSS**, **DuckDuckGo Instant Answer**, **Open-Meteo Weather**, plus a live **Test Internet** diagnostic card in the Control tab.
+          - **WhatsApp-Style Video Call Screen:** Full-screen glowing animated **வீரா** hologram avatar + draggable small live **front camera self-view PiP** (CameraX) + floating glass call dock (Mute, Camera, Call/End, Speaker, Chat/Search drawer).
+          - **Continuous Real-Time Voice Call Loop:** Auto-restarts listening after every reply with silent timeout recovery and `ERROR_RECOGNIZER_BUSY` handling.
+          - **Premium Obsidian-Aurora Glass UI** across Call, Apps, and Control tabs.
 
           ### Install on Android
-          1. Download **aura-agent-debug.apk** below and tap it to install (allow *Install unknown apps* if prompted).
-          2. Open **AURA Agent → Control** tab to enable Microphone, Contacts, Calls, **Accessibility Control** (*AURA Phone Control*), and **Notification Reader** (*AURA Notification Reader*).
-          3. *Android 13+ tip:* If Accessibility appears grayed out for a sideloaded APK, open **App Info → ⋮ → Allow restricted settings**, then return to Accessibility Settings."
+          1. Download **veera-agent-v2.apk** below and tap it to install (upgrades over v1.0.0 cleanly).
+          2. Tap **Grant Camera, Mic & Phone Permissions** in the Control tab (or tap the Call / Camera button).
+          3. Enable **வீரா Phone Control** (Accessibility) & **வீரா Notification Reader** for full phone control."
           fi

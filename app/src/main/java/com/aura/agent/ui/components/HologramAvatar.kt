@@ -53,6 +53,7 @@ fun HologramAvatar(
         AgentState.IDLE -> AuraColors.HologramCyan to AuraColors.ElectricBlue
         AgentState.LISTENING -> AuraColors.NeonEmerald to AuraColors.HologramCyan
         AgentState.THINKING -> AuraColors.ThinkViolet to AuraColors.DeepViolet
+        AgentState.SEARCHING -> AuraColors.ElectricBlue to AuraColors.HologramCyan
         AgentState.SPEAKING -> AuraColors.HologramBright to AuraColors.ElectricBlue
         AgentState.EXECUTING -> AuraColors.ActionAmber to AuraColors.HologramCyan
         AgentState.ERROR -> AuraColors.AlertCoral to Color(0xFFFF8A80)

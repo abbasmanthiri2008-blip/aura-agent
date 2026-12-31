@@ -4,6 +4,7 @@ import android.provider.Settings
 import android.view.KeyEvent
 import com.aura.agent.data.LocalMemoryStore
 import com.aura.agent.model.SearchResultItem
+import com.aura.agent.model.VoiceLanguage
 import com.aura.agent.phone.PhoneController
 import com.aura.agent.search.WebSearchService
 import com.aura.agent.service.AuraAccessibilityService
@@ -24,61 +25,88 @@ class AgentEngine(
     private val memoryStore: LocalMemoryStore
 ) {
 
-    suspend fun handleCommand(rawInput: String, defaultCity: String): AgentReply {
+    suspend fun handleCommand(
+        rawInput: String,
+        defaultCity: String,
+        voiceLanguage: VoiceLanguage = VoiceLanguage.AUTO
+    ): AgentReply {
         val original = rawInput.trim()
         if (original.isEmpty()) {
-            return AgentReply("I'm listening. Tell me what you'd like to do.", "IDLE")
+            return AgentReply("I'm listening. Tell me what you need.", "READY")
         }
 
-        // Strip common wake phrases and politeness prefixes
+        val preferTamil = voiceLanguage == VoiceLanguage.TAMIL_IN ||
+            original.any { it in '\u0B80'..'\u0BFF' }
+
+        // Strip wake phrases for VEERA / வீரா (and legacy Aura)
         val cleaned = original
-            .replace(Regex("^(hey|hi|hello|ok|okay)\\s+(aura|assistant)[,.\\s]*", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("^(hey|hi|hello|ok|okay|ஹே|ஹாய்)\\s+(veera|vira|veeraa|aura|வீரா)[,.\\s]*", RegexOption.IGNORE_CASE), "")
             .replace(Regex("^(please|can you|could you|would you)\\s+", RegexOption.IGNORE_CASE), "")
             .trim()
             .ifEmpty { original }
         val lower = cleaned.lowercase(Locale.getDefault())
 
-        // 1. Conversational greetings / identity / help
-        if (lower in listOf("hi", "hello", "hey", "good morning", "good afternoon", "good evening", "yo")) {
+        // 1. Greetings / identity
+        if (lower in listOf("hi", "hello", "hey", "good morning", "good afternoon", "good evening", "yo", "வணக்கம்", "ஹாய்", "ஹலோ")) {
             return AgentReply(
-                "Hey! I'm AURA, your personal Android agent. I can open and control your apps, read your screen or notifications, check weather, toggle flashlight or volume, set alarms, call contacts, and search the web for free.",
-                "GREETING"
+                if (preferTamil) {
+                    "வணக்கம்! நான் வீரா, உங்கள் தனிப்பட்ட AI நண்பன். உங்கள் போன் ஆப்ஸ் திறக்கவும், திரையைக் கட்டுப்படுத்தவும், இணையத்தில் தேடவும், வானிலை சொல்லவும் என்னால் முடியும்!"
+                } else {
+                    "Hey! I'm VEERA, your personal AI assistant. Talk to me like a live video call — I can open and control your apps, read your screen or notifications, check weather, and search live web news with no API key."
+                },
+                "வீரா ONLINE"
             )
         }
-        if (lower.contains("who are you") || lower.contains("what is your name") || lower.contains("what can you do") || lower == "help") {
+        if (lower.contains("who are you") || lower.contains("what is your name") || lower.contains("your name") ||
+            lower.contains("உன் பெயர்") || lower.contains("நீ யார்") || lower == "help" || lower.contains("what can you do")
+        ) {
             return AgentReply(
-                "I'm AURA, running right on your phone with no API key needed. Try saying: \"open WhatsApp\", \"search latest space news\", \"weather in $defaultCity\", \"turn on flashlight\", \"set alarm for 7 AM\", \"read my screen\", \"scroll down\", \"read my notifications\", or \"remember my key is on the desk\".",
+                if (preferTamil) {
+                    "என் பெயர் வீரா! \"WhatsApp திற\", \"இன்றைய செய்தி சொல்\", \"சென்னை வானிலை\", \"டார்ச் ஆன் பண்ணு\", \"பேட்டரி எவ்வளவு\" என்று எளிதாகக் கேளுங்கள்."
+                } else {
+                    "I'm VEERA (வீரா), running live on your Android phone! Try: \"open WhatsApp\", \"latest tech news\", \"weather in $defaultCity\", \"turn on flashlight\", \"set alarm for 7 AM\", \"read my screen\", \"scroll down\", or \"remember my key is on the desk\"."
+                },
                 "HELP"
             )
         }
 
         // 2. Time / Date / Device status
-        if (Regex("\\b(time|what's the time|tell me the time)\\b").containsMatchIn(lower) && !lower.contains("timer")) {
+        if ((Regex("\\b(time|what's the time|tell me the time)\\b").containsMatchIn(lower) || lower.contains("நேரம்")) && !lower.contains("timer")) {
             return AgentReply(phone.getCurrentTimeText(), "CLOCK", isPhoneAction = true)
         }
-        if (Regex("\\b(date|what day is it|today's date)\\b").containsMatchIn(lower)) {
+        if (Regex("\\b(date|what day is it|today's date)\\b").containsMatchIn(lower) || lower.contains("தேதி")) {
             return AgentReply(phone.getCurrentDateText(), "DATE", isPhoneAction = true)
         }
-        if (lower.contains("battery")) {
+        if (lower.contains("battery") || lower.contains("பேட்டரி")) {
             return AgentReply(phone.getBatteryStatus(), "DEVICE", isPhoneAction = true)
         }
         if (lower.contains("storage") || lower.contains("free space")) {
             return AgentReply(phone.getStorageStatus(), "DEVICE", isPhoneAction = true)
         }
         if (lower.contains("internet") || lower.contains("network status") || lower.contains("am i online") || lower == "wifi status") {
-            return AgentReply(phone.getNetworkStatus(), "DEVICE", isPhoneAction = true)
+            return AgentReply(phone.getNetworkStatus(), "NETWORK", isPhoneAction = true)
         }
 
         // 3. Flashlight / Torch
-        if (lower.contains("flashlight") || lower.contains("torch")) {
+        if (lower.contains("flashlight") || lower.contains("torch") || lower.contains("டார்ச்")) {
             val enable = when {
-                lower.contains("off") || lower.contains("disable") || lower.contains("stop") -> false
-                lower.contains("on") || lower.contains("enable") || lower.contains("start") -> true
+                lower.contains("off") || lower.contains("disable") || lower.contains("stop") || lower.contains("ஆஃப்") -> false
+                lower.contains("on") || lower.contains("enable") || lower.contains("start") || lower.contains("ஆன்") -> true
                 else -> null
             }
             val result = phone.setTorch(enable)
             return result.fold(
-                onSuccess = { isOn -> AgentReply(if (isOn) "Flashlight turned on." else "Flashlight turned off.", "FLASHLIGHT", isPhoneAction = true) },
+                onSuccess = { isOn ->
+                    AgentReply(
+                        if (isOn) {
+                            if (preferTamil) "டார்ச் லைட் ஆன் செய்யப்பட்டது." else "Flashlight turned on."
+                        } else {
+                            if (preferTamil) "டார்ச் லைட் ஆஃப் செய்யப்பட்டது." else "Flashlight turned off."
+                        },
+                        "FLASHLIGHT",
+                        isPhoneAction = true
+                    )
+                },
                 onFailure = { err -> AgentReply(err.message ?: "Could not toggle flashlight.", "ERROR") }
             )
         }
@@ -89,10 +117,10 @@ class AgentEngine(
             val pct = volumePercentMatch.groupValues[1].toIntOrNull() ?: 50
             return AgentReply(phone.setMediaVolumePercent(pct), "AUDIO", isPhoneAction = true)
         }
-        if (lower.contains("volume up") || lower.contains("increase volume") || lower.contains("turn up volume") || lower.contains("louder")) {
+        if (lower.contains("volume up") || lower.contains("increase volume") || lower.contains("louder")) {
             return AgentReply(phone.adjustMediaVolume(2), "AUDIO", isPhoneAction = true)
         }
-        if (lower.contains("volume down") || lower.contains("decrease volume") || lower.contains("turn down volume") || lower.contains("quieter")) {
+        if (lower.contains("volume down") || lower.contains("decrease volume") || lower.contains("quieter")) {
             return AgentReply(phone.adjustMediaVolume(-2), "AUDIO", isPhoneAction = true)
         }
         if (lower == "mute" || lower.contains("mute phone") || lower.contains("silent mode") || lower.contains("vibrate mode")) {
@@ -123,7 +151,7 @@ class AgentEngine(
         if (lower.contains("clear notifications") || lower.contains("dismiss notifications")) {
             val listener = AuraNotificationListener.instance
                 ?: return AgentReply(
-                    "Enable AURA Notification Reader in Settings to manage your notifications.",
+                    "Enable வீரா Notification Reader in Control tab to manage notifications.",
                     "PERMISSION",
                     actionHint = "open_notification_settings"
                 )
@@ -133,7 +161,7 @@ class AgentEngine(
         if (lower.contains("read notification") || lower.contains("my notification") || lower.contains("any new message") || lower == "notifications") {
             val listener = AuraNotificationListener.instance
                 ?: return AgentReply(
-                    "Please enable AURA Notification Reader in Settings so I can read your notifications.",
+                    "Enable வீரா Notification Reader in Control tab so I can read your notifications.",
                     "PERMISSION",
                     actionHint = "open_notification_settings"
                 )
@@ -163,7 +191,7 @@ class AgentEngine(
         if (lower.contains("show notes") || lower.contains("my notes") || lower.contains("what did i ask you to remember") || lower.contains("read notes")) {
             val notes = memoryStore.getNotes()
             return if (notes.isEmpty()) {
-                AgentReply("You don't have any saved notes yet. Say \"remember buy milk\" to add one.", "MEMORY")
+                AgentReply("You don't have any saved notes yet. Say \"remember buy milk\" to save one.", "MEMORY")
             } else {
                 val listText = notes.take(6).mapIndexed { i, n -> "${i + 1}. ${n.content}" }.joinToString("\n")
                 AgentReply("Here are your saved notes:\n$listText", "MEMORY")
@@ -194,15 +222,15 @@ class AgentEngine(
             return AgentReply("Searching YouTube for \"$song\".", "YOUTUBE", isPhoneAction = true)
         }
 
-        // 12. Calculator (safe simple arithmetic)
+        // 12. Calculator
         evaluateQuickMath(lower)?.let { return AgentReply(it, "CALC") }
 
-        // 13. Live Weather (Open-Meteo free API)
-        if (lower.contains("weather") || lower.contains("temperature") || lower.contains("forecast")) {
+        // 13. Live Weather (Open-Meteo verified free API)
+        if (lower.contains("weather") || lower.contains("temperature") || lower.contains("forecast") || lower.contains("வானிலை")) {
             val cityMatch = Regex("(?:in|at|for)\\s+([a-zA-Z\\s]{2,40})$").find(lower)
             val city = cityMatch?.groupValues?.get(1)?.trim() ?: defaultCity
-            val resp = searchService.getWeather(city)
-            return AgentReply(resp.summary, "WEATHER", searchResults = resp.results)
+            val resp = searchService.getWeather(city, preferTamil)
+            return AgentReply(resp.summary, resp.sourceLabel, searchResults = resp.results)
         }
 
         // 14. Open / Launch Installed Apps or System Settings
@@ -227,17 +255,17 @@ class AgentEngine(
             return if (launched != null) {
                 AgentReply("Opening ${launched.label}.", "APP LAUNCH", isPhoneAction = true)
             } else {
-                AgentReply("I couldn't find an installed app matching \"$targetApp\". Check the Apps tab to see all available apps.", "APP")
+                AgentReply("I couldn't find an installed app matching \"$targetApp\". Check the Apps tab to browse everything.", "APP")
             }
         }
 
-        // 15. Explicit or Conversational Free Web Search (DuckDuckGo + Wikipedia)
-        val searchMatch = Regex("^(?:search(?: the web)?(?: for)?|google|look up|find info(?:rmation)? (?:on|about)|web search)\\s+(.+)$", RegexOption.IGNORE_CASE).find(cleaned)
+        // 15. Multi-engine Free Web Search (Google News RSS + Wikipedia Extracts + Bing RSS + DDG Instant Answer)
+        val searchMatch = Regex("^(?:search(?: the web)?(?: for)?|google|look up|find info(?:rmation)? (?:on|about)|web search|தேடு)\\s+(.+)$", RegexOption.IGNORE_CASE).find(cleaned)
         val query = searchMatch?.groupValues?.get(1)?.trim() ?: cleaned
-        val searchResponse = searchService.searchWeb(query)
+        val searchResponse = searchService.searchWeb(query, preferTamil)
         return AgentReply(
             text = searchResponse.summary,
-            badge = "WEB SEARCH",
+            badge = searchResponse.sourceLabel,
             searchResults = searchResponse.results
         )
     }
@@ -246,7 +274,7 @@ class AgentEngine(
         val service = AuraAccessibilityService.instance
 
         fun needsAccessibility(): AgentReply = AgentReply(
-            "To control your screen and other apps, enable \"AURA Phone Control\" in Android Accessibility Settings.",
+            "To control your screen and other apps, enable \"வீரா Phone Control\" in Android Accessibility Settings.",
             "PERMISSION",
             actionHint = "open_accessibility_settings"
         )
@@ -364,7 +392,7 @@ class AgentEngine(
                 unit.startsWith("min") -> amount * 60
                 else -> amount
             }
-            val ok = phone.setTimer(seconds)
+            val ok = phone.setTimer(seconds, "VEERA Timer")
             return AgentReply(
                 if (ok) "Timer set for $amount $unit." else "Could not open the Clock app to set a timer.",
                 "TIMER",
@@ -379,7 +407,7 @@ class AgentEngine(
             val ampm = alarmMatch.groupValues[3]
             if (ampm.startsWith("p") && hour < 12) hour += 12
             if (ampm.startsWith("a") && hour == 12) hour = 0
-            val ok = phone.setAlarm(hour, minute)
+            val ok = phone.setAlarm(hour, minute, "VEERA Alarm")
             val displayMin = minute.toString().padStart(2, '0')
             return AgentReply(
                 if (ok) "Setting an alarm for $hour:$displayMin." else "Could not open the Clock app to set an alarm.",
@@ -404,7 +432,7 @@ class AgentEngine(
                     phone.dialOrCall(contact.second)
                     AgentReply("Calling ${contact.first}.", "CALL", isPhoneAction = true)
                 } else {
-                    AgentReply("I couldn't find \"$target\" in your contacts. Make sure Contacts permission is enabled in Settings.", "CALL")
+                    AgentReply("Couldn't find \"$target\" in your contacts. Enable Contacts permission in Control tab.", "CALL")
                 }
             }
         }
@@ -429,7 +457,7 @@ class AgentEngine(
                 phone.sendSms(number, body)
                 return AgentReply("Opening SMS draft for ${contact?.first ?: target}.", "SMS", isPhoneAction = true)
             }
-            return AgentReply("I couldn't find a phone number for \"$target\".", "SMS")
+            return AgentReply("Couldn't find a phone number for \"$target\".", "SMS")
         }
 
         return null

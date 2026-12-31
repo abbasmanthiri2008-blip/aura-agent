@@ -1,6 +1,6 @@
 <resources>
-    <string name="app_name">AURA Agent</string>
-    <string name="accessibility_service_label">AURA Phone Control</string>
-    <string name="accessibility_service_description">Lets AURA read what is on your screen, tap buttons, type text, scroll, and perform navigation actions (Home, Back, Recents, Screenshot, Lock) when you ask it to.</string>
-    <string name="notification_listener_label">AURA Notification Reader</string>
+    <string name="app_name">வீரா</string>
+    <string name="accessibility_service_label">வீரா Phone Control</string>
+    <string name="accessibility_service_description">Lets வீரா (VEERA) read what is on your screen, tap buttons, type text, scroll, and perform navigation actions (Home, Back, Recents, Screenshot, Lock) when you ask.</string>
+    <string name="notification_listener_label">வீரா Notification Reader</string>
 </resources>
