@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.AuraAgent" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">#040914</item>
+        <item name="android:navigationBarColor">#040914</item>
+        <item name="android:windowBackground">#040914</item>
+    </style>
+</resources>
