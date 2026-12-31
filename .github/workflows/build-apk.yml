@@ -5,6 +5,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-debug-apk:
     runs-on: ubuntu-latest
@@ -27,10 +30,29 @@ jobs:
           gradle-version: "8.8"
 
       - name: Build Debug APK
-        run: gradle assembleDebug --no-daemon
+        run: |
+          gradle assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk aura-agent-debug.apk
 
-      - name: Upload AURA Debug APK
+      - name: Upload AURA Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: aura-agent-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: aura-agent-debug.apk
+
+      - name: Publish APK to GitHub Release v1.0.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view v1.0.0 >/dev/null 2>&1; then
+            gh release upload v1.0.0 aura-agent-debug.apk --clobber
+          else
+            gh release create v1.0.0 aura-agent-debug.apk \
+              --title "AURA Agent v1.0.0 (Android APK)" \
+              --notes "100% free native Android personal AI agent with glowing hologram avatar, voice I/O, Accessibility phone control, Notification Reader, app launcher, and DuckDuckGo/Wikipedia/Open-Meteo web search — no API key required.
+
+          ### Install on Android
+          1. Download **aura-agent-debug.apk** below and tap it to install (allow *Install unknown apps* if prompted).
+          2. Open **AURA Agent → Control** tab to enable Microphone, Contacts, Calls, **Accessibility Control** (*AURA Phone Control*), and **Notification Reader** (*AURA Notification Reader*).
+          3. *Android 13+ tip:* If Accessibility appears grayed out for a sideloaded APK, open **App Info → ⋮ → Allow restricted settings**, then return to Accessibility Settings."
+          fi

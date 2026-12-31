@@ -2,6 +2,10 @@
 
 A 100% free, native Android personal AI assistant built with **Kotlin & Jetpack Compose** — no API key required.
 
+## Download APK
+- **Releases Page:** https://github.com/abbasmanthiri2008-blip/aura-agent/releases/tag/v1.0.0
+- **Direct APK Link:** https://github.com/abbasmanthiri2008-blip/aura-agent/releases/download/v1.0.0/aura-agent-debug.apk
+
 ## Features
 - **Glowing Hologram AI Avatar**: Real-time animated face with blinking eyes, subtle gaze drift, orbital telemetry rings, scanning beam, mood colors (`IDLE`, `LISTENING`, `THINKING`, `SPEAKING`, `EXECUTING`), and voice-reactive lip-sync mouth bars.
 - **Voice Conversation (Free, On-Device)**: Android `SpeechRecognizer` (with live partial transcript & mic RMS meter) + `TextToSpeech` (with tunable speed, pitch, and optional hands-free auto-listen).
