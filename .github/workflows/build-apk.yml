@@ -35,38 +35,32 @@ jobs:
       - name: Build Debug APK
         run: |
           gradle assembleDebug --no-daemon
-          cp app/build/outputs/apk/debug/app-debug.apk veera-agent-v3.apk
+          cp app/build/outputs/apk/debug/app-debug.apk veera-agent-v4.apk
 
-      - name: Upload VEERA v3 Debug APK Artifact
+      - name: Upload VEERA v4 Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: veera-agent-v3-apk
-          path: veera-agent-v3.apk
+          name: veera-agent-v4-apk
+          path: veera-agent-v4.apk
 
-      - name: Publish APK to GitHub Release v3.0.0
+      - name: Publish APK to GitHub Release v4.0.0
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view v3.0.0 >/dev/null 2>&1; then
-            gh release upload v3.0.0 veera-agent-v3.apk --clobber
+          if gh release view v4.0.0 >/dev/null 2>&1; then
+            gh release upload v4.0.0 veera-agent-v4.apk --clobber
           else
-            gh release create v3.0.0 veera-agent-v3.apk \
+            gh release create v4.0.0 veera-agent-v4.apk \
               --latest \
-              --title "வீரா (VEERA) v3.0.0 — Master Prompt & Photo-Realistic Avatar" \
-              --notes "Full Master Prompt upgrade for **வீரா (VEERA)**!
+              --title "வீரா (VEERA) v4.0.0 — Real Lip-Sync Avatar & Gemma AI" \
+              --notes "Major upgrade fixing lip-sync animation, slow/missing replies, Gemma model integration, and dedicated Call/Chat tabs!
 
-          ### What's New in v3.0.0
-          - **Photo-Realistic Human Avatar Studio:** Bundled studio portrait + **Upload Your Own Reference Photo** from gallery, natural breathing/nod/tilt/studio rim-light motion, plus 1-tap toggle between **Photo** and **Hologram** avatars.
-          - **Deep Tamil Male Informative Voice:** Auto-selects deep Tamil male Android TTS voice (pitch `0.88`), local voice picker, AND optional **Google AI Studio Gemini TTS (`gemini-3.8-flash-lite-tts` — `Charon` / `Orus` / `Fenrir` / `Puck`)**.
-          - **Hybrid Multi-Model AI Brain:**
-            - **Online Cloud:** Google AI Studio **Gemini (`gemini-helium`)** grounded with live web search (Google News RSS + Wikipedia EN/தமிழ் + Bing RSS).
-            - **Offline Local:** **Ollama** server URL & model config with live Test button.
-            - **Free Fallback:** Works without any API key!
-          - **Autonomous Reasoning Trace:** `Analyze → Plan → Verify → Adapt` displayed in chat bubbles.
-          - **Security Human-in-the-Loop Gate:** Explicit Tamil confirmation dialog before opening Banking/Payment apps (GPay/PhonePe/Paytm/Banks), reading personal notifications, placing calls, or sending SMS/WhatsApp.
-          - **WhatsApp Video-Call Layout:** Full-screen **வீரா** avatar + draggable live CameraX **front camera self-view PiP** + floating call dock.
+          ### What's New in v4.0.0
+          - **Real 5-Frame Photorealistic Lip-Sync & Blinking Avatar:** Switches between pixel-matched studio frames (**idle**, **blink**, **mouth half-open**, **mouth round 'oh/oo'**, **mouth open 'aa'**) in sync with speaking!
+          - **Gemma 4 / Gemini Helium / Ollama (`gemma3:4b`) Direct AI Brain:** Multi-turn conversation history, strict prompt adherence (answers ONLY what you ask!), fast direct routing without blocking on web search for normal chat, and real error display instead of silent hangs.
+          - **Separate Dedicated Bottom Tabs:** **Call** (clean distraction-free WhatsApp video call) + **Chat** (dedicated full-screen AI chat) + **Apps** + **Control**.
 
           ### Install on Android
-          1. Download **veera-agent-v3.apk** below and tap to install (upgrades over v2.0.0 seamlessly).
-          2. Open **Control** tab to grant Camera/Mic/Accessibility, optionally upload a Reference Photo, or add a Gemini API key / Ollama URL."
+          1. Download **veera-agent-v4.apk** below and install cleanly over v3.0.0.
+          2. Open **Control** tab to select **Gemma 4 (26B Fast)**, **Gemma 4 (31B Smart)**, **Gemini Helium**, or local **Ollama (`gemma3:4b`)** and tap **Test Model**."
           fi

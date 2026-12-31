@@ -75,7 +75,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     private val _callSeconds = MutableStateFlow(0L)
     val callSeconds: StateFlow<Long> = _callSeconds.asStateFlow()
 
-    private val _latestVeeraCaption = MutableStateFlow("வணக்கம்! நான் வீரா. பச்சை Call button-ஐத் தட்டி நேரடியாகப் பேசலாம்.")
+    private val _latestVeeraCaption = MutableStateFlow("வணக்கம்! பச்சை Call தட்டி வீராவுடன் நேரடியாகப் பேசுங்கள்.")
     val latestVeeraCaption: StateFlow<String> = _latestVeeraCaption.asStateFlow()
 
     private val _latestResults = MutableStateFlow<List<SearchResultItem>>(emptyList())
@@ -105,9 +105,8 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         listOf(
             ChatMessage(
                 sender = MessageSender.VEERA,
-                text = "வணக்கம்! நான் வீரா (VEERA) v3.0. Photo-Realistic மனித அவதார், ஆழமான தமிழ் ஆண் குரல், Hybrid AI (Gemini + Offline Ollama), மற்றும் வங்கி/தனிப்பட்ட பாதுகாப்பு அனுமதி (Human-in-the-Loop) உடன் தயாராக இருக்கிறேன்!",
-                badge = "வீரா ONLINE",
-                reasoningTrace = "Analyze → Plan → Verify → Adapt active"
+                text = "வணக்கம்! நான் வீரா (VEERA) v4.0. இப்போது Video Call மற்றும் Chat தனித்தனி இடத்தில் உள்ளன. நான் உங்கள் கேள்விகளுக்கு மட்டும் நேரடியாக Gemma / Gemini / Ollama மூலம் பதிலளிப்பேன்!",
+                badge = "வீரா ONLINE"
             )
         )
     )
@@ -190,17 +189,11 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             voiceEngine.isSpeaking.collect { speaking ->
-                if (speaking) {
-                    _agentState.value = AgentState.SPEAKING
-                }
+                if (speaking) _agentState.value = AgentState.SPEAKING
             }
         }
-        viewModelScope.launch {
-            AuraAccessibilityService.isConnected.collect { refreshPermissions() }
-        }
-        viewModelScope.launch {
-            AuraNotificationListener.isConnected.collect { refreshPermissions() }
-        }
+        viewModelScope.launch { AuraAccessibilityService.isConnected.collect { refreshPermissions() } }
+        viewModelScope.launch { AuraNotificationListener.isConnected.collect { refreshPermissions() } }
     }
 
     fun selectTab(tab: ActiveTab) {
@@ -236,9 +229,9 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun testGeminiConnection() {
-        _geminiStatus.value = "Testing Gemini..."
+        _geminiStatus.value = "Testing ${_settings.value.cloudModel.id}..."
         viewModelScope.launch {
-            _geminiStatus.value = hybridBrain.testGemini(_settings.value.geminiApiKey)
+            _geminiStatus.value = hybridBrain.testCloudModel(_settings.value.geminiApiKey, _settings.value.cloudModel)
         }
     }
 
@@ -254,7 +247,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             val path = memoryStore.saveReferencePhotoFromUri(uri)
             if (path != null) {
                 updateSettings { it.copy(referencePhotoPath = path, avatarStyle = AvatarStyle.PHOTOREALISTIC) }
-                _latestVeeraCaption.value = "புதிய Reference Photo சேமிக்கப்பட்டது!"
+                _latestVeeraCaption.value = "Reference Photo சேமிக்கப்பட்டது!"
             }
         }
     }
@@ -264,11 +257,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleAvatarStyle() {
-        val next = if (_settings.value.avatarStyle == AvatarStyle.PHOTOREALISTIC) {
-            AvatarStyle.HOLOGRAM
-        } else {
-            AvatarStyle.PHOTOREALISTIC
-        }
+        val next = if (_settings.value.avatarStyle == AvatarStyle.PHOTOREALISTIC) AvatarStyle.HOLOGRAM else AvatarStyle.PHOTOREALISTIC
         updateSettings { it.copy(avatarStyle = next) }
     }
 
@@ -289,11 +278,9 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun isAccessibilityEnabledInSettings(): Boolean {
         return try {
-            val enabledServices = Settings.Secure.getString(
-                ctx.contentResolver,
-                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-            ).orEmpty()
-            enabledServices.contains(ctx.packageName, ignoreCase = true)
+            Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+                .orEmpty()
+                .contains(ctx.packageName, ignoreCase = true)
         } catch (_: Exception) {
             false
         }
@@ -301,11 +288,9 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun isNotificationListenerEnabledInSettings(): Boolean {
         return try {
-            val listeners = Settings.Secure.getString(
-                ctx.contentResolver,
-                "enabled_notification_listeners"
-            ).orEmpty()
-            listeners.contains(ctx.packageName, ignoreCase = true)
+            Settings.Secure.getString(ctx.contentResolver, "enabled_notification_listeners")
+                .orEmpty()
+                .contains(ctx.packageName, ignoreCase = true)
         } catch (_: Exception) {
             false
         }
@@ -329,7 +314,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         voiceEngine.setCallLoopMode(active = true, muted = false)
-        _latestVeeraCaption.value = "நான் கேட்கிறேன்... தமிழிலோ English-லோ பேசுங்கள்!"
+        _latestVeeraCaption.value = "நான் கேட்கிறேன்... பேசுங்கள்!"
         voiceEngine.startListening(force = true)
     }
 
@@ -343,7 +328,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         voiceEngine.stopListening()
         voiceEngine.stopSpeaking()
         _agentState.value = AgentState.IDLE
-        _latestVeeraCaption.value = "அழைப்பு முடிந்தது. மீண்டும் பேச Call தட்டவும்."
+        _latestVeeraCaption.value = "அழைப்பு முடிந்தது."
     }
 
     fun toggleMicMute() {
@@ -355,12 +340,18 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         _isMicMuted.value = muted
         voiceEngine.setCallLoopMode(active = _isCallActive.value, muted = muted)
         if (!muted) {
-            _latestVeeraCaption.value = "Mic ஆன் செய்யப்பட்டது — கேட்கிறேன்."
+            _latestVeeraCaption.value = "Mic ஆன் — கேட்கிறேன்."
             voiceEngine.startListening(force = true)
         } else {
             _latestVeeraCaption.value = "Mic mute செய்யப்பட்டது."
             if (_agentState.value == AgentState.LISTENING) _agentState.value = AgentState.IDLE
         }
+    }
+
+    fun triggerSingleVoiceTurn() {
+        refreshPermissions()
+        if (!_permissions.value.microphone) return
+        voiceEngine.startListening(force = true)
     }
 
     fun toggleCamera() {
@@ -404,14 +395,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 "நடவடிக்கையை நிறைவேற்ற முடியவில்லை: ${e.message ?: "unknown"}."
             }
             _latestVeeraCaption.value = resultText
-            appendMessage(
-                ChatMessage(
-                    sender = MessageSender.VEERA,
-                    text = resultText,
-                    badge = "APPROVED • EXECUTED",
-                    reasoningTrace = "Verify: User approved • Adapt: Action completed"
-                )
-            )
+            appendMessage(ChatMessage(sender = MessageSender.VEERA, text = resultText, badge = "APPROVED"))
             if (_settings.value.speakResponses) voiceEngine.speak(resultText)
             else _agentState.value = AgentState.IDLE
         }
@@ -420,7 +404,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     fun denySecurityAction() {
         val pending = _pendingSecurityAction.value ?: return
         _pendingSecurityAction.value = null
-        val msg = "சரி, \"${pending.commandText}\" பாதுகாப்புக் காரணத்தால் ரத்து செய்யப்பட்டது."
+        val msg = "சரி, \"${pending.commandText}\" ரத்து செய்யப்பட்டது."
         _latestVeeraCaption.value = msg
         appendMessage(ChatMessage(sender = MessageSender.SYSTEM, text = msg, badge = "CANCELLED"))
         _agentState.value = AgentState.IDLE
@@ -428,9 +412,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshApps() {
-        viewModelScope.launch {
-            _installedApps.value = phoneController.getInstalledApps()
-        }
+        viewModelScope.launch { _installedApps.value = phoneController.getInstalledApps() }
     }
 
     fun launchApp(app: InstalledAppInfo) {
@@ -454,19 +436,18 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         _inputText.value = ""
         voiceEngine.stopSpeaking()
         voiceEngine.stopListening()
+
+        // Capture prior conversation history BEFORE appending the new user turn
+        val historySnapshot = _messages.value
         appendMessage(ChatMessage(sender = MessageSender.USER, text = trimmed))
 
         refreshConnectivity()
-        val lower = trimmed.lowercase()
-        val likelySearch = lower.contains("search") || lower.contains("news") || lower.contains("weather") ||
-            lower.contains("who ") || lower.contains("what ") || lower.contains("how ") ||
-            lower.contains("latest") || lower.contains("செய்தி") || lower.contains("வானிலை")
-        _agentState.value = if (likelySearch) AgentState.SEARCHING else AgentState.THINKING
-        _latestVeeraCaption.value = if (likelySearch) "இணையத்தில் தேடுகிறேன்..." else "சிந்திக்கிறேன் (Analyze → Plan → Verify)..."
+        _agentState.value = AgentState.THINKING
+        _latestVeeraCaption.value = "சிந்திக்கிறேன் (${_settings.value.cloudModel.label})..."
 
         viewModelScope.launch {
             val reply = try {
-                agentEngine.handleCommand(trimmed, _settings.value, _isOnline.value)
+                agentEngine.handleCommand(trimmed, historySnapshot, _settings.value, _isOnline.value)
             } catch (e: Exception) {
                 _agentState.value = AgentState.ERROR
                 val errTxt = "சிக்கல் ஏற்பட்டது: ${e.message ?: "unexpected error"}."
@@ -524,11 +505,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     fun clearChat() {
         _latestResults.value = emptyList()
         _messages.value = listOf(
-            ChatMessage(
-                sender = MessageSender.VEERA,
-                text = "உரையாடல் அழிக்கப்பட்டது. மீண்டும் பேசத் தயார்!",
-                badge = "தயார்"
-            )
+            ChatMessage(sender = MessageSender.VEERA, text = "புதிய உரையாடல் தொடங்கியது. கேளுங்கள்!", badge = "தயார்")
         )
     }
 
@@ -545,16 +522,13 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openSystemIntent(action: String) {
         try {
-            val intent = Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            ctx.startActivity(intent)
+            ctx.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (_: Exception) {
         }
     }
 
     fun onAppPaused() {
-        if (_isCallActive.value) {
-            voiceEngine.stopListening()
-        }
+        if (_isCallActive.value) voiceEngine.stopListening()
     }
 
     private fun appendMessage(msg: ChatMessage) {

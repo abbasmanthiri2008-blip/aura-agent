@@ -26,8 +26,14 @@ enum class VoiceLanguage(val code: String, val label: String, val shortLabel: St
 }
 
 enum class AvatarStyle(val label: String) {
-    PHOTOREALISTIC("மனித அவதார் (Photo)"),
-    HOLOGRAM("ஹாலோகிராம் (Holo)")
+    PHOTOREALISTIC("மனித அவதார்"),
+    HOLOGRAM("ஹாலோகிராம்")
+}
+
+enum class CloudAiModel(val id: String, val label: String) {
+    GEMMA_4_26B("gemma-4-26b-a4b-it", "Gemma 4 (26B Fast)"),
+    GEMMA_4_31B("gemma-4-31b-it", "Gemma 4 (31B Smart)"),
+    GEMINI_HELIUM("gemini-helium", "Gemini Helium (Best)")
 }
 
 enum class GeminiVoice(val id: String, val label: String) {
@@ -96,17 +102,18 @@ data class AgentSettings(
     val speakResponses: Boolean = true,
     val autoListen: Boolean = true,
     val speechRate: Float = 0.96f,
-    val speechPitch: Float = 0.88f, // Deep informative male tone by default
+    val speechPitch: Float = 0.88f,
     val defaultCity: String = "Chennai",
     val voiceLanguage: VoiceLanguage = VoiceLanguage.TAMIL_IN,
     val avatarStyle: AvatarStyle = AvatarStyle.PHOTOREALISTIC,
     val referencePhotoPath: String? = null,
     val selectedLocalVoiceName: String? = null,
     val geminiApiKey: String = "",
+    val cloudModel: CloudAiModel = CloudAiModel.GEMMA_4_26B,
     val useGeminiTts: Boolean = false,
     val geminiVoice: GeminiVoice = GeminiVoice.CHARON,
     val ollamaUrl: String = "http://127.0.0.1:11434",
-    val ollamaModel: String = "llama3.2",
+    val ollamaModel: String = "gemma3:4b",
     val customMasterPrompt: String = ""
 )
 
@@ -121,6 +128,7 @@ data class PermissionStatus(
 
 enum class ActiveTab {
     CALL,
+    CHAT,
     APPS,
     SETTINGS
 }

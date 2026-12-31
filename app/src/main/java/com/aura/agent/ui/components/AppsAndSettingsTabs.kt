@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.sp
 import com.aura.agent.engine.VeeraMasterPrompt
 import com.aura.agent.model.AgentSettings
 import com.aura.agent.model.AvatarStyle
+import com.aura.agent.model.CloudAiModel
 import com.aura.agent.model.GeminiVoice
 import com.aura.agent.model.InstalledAppInfo
 import com.aura.agent.model.NetworkProbeResult
@@ -282,15 +283,40 @@ fun SettingsTab(
                     OutlinedTextField(
                         value = settings.geminiApiKey,
                         onValueChange = { k -> onUpdateSettings { it.copy(geminiApiKey = k) } },
-                        label = { Text("Gemini API Key (Optional)") },
-                        placeholder = { Text("Paste key for gemini-helium + male TTS", fontSize = 12.sp) },
+                        label = { Text("Google AI Studio API Key") },
+                        placeholder = { Text("Paste key for Gemma 4 / Gemini Helium", fontSize = 12.sp) },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
                         colors = fieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
+                    Spacer(Modifier.height(8.dp))
+                    Text("Cloud AI Model (Gemma / Gemini)", color = AuraColors.TextSecondary, fontSize = 12.sp)
                     Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        CloudAiModel.entries.forEach { m ->
+                            val selected = settings.cloudModel == m
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (selected) AuraColors.ThinkViolet else AuraColors.CardElevated,
+                                border = BorderStroke(1.dp, if (selected) AuraColors.ThinkViolet else AuraColors.CardBorder),
+                                modifier = Modifier.clickable { onUpdateSettings { it.copy(cloudModel = m) } }
+                            ) {
+                                Text(
+                                    m.label,
+                                    color = if (selected) AuraColors.DeepSpace else AuraColors.TextPrimary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Button(
                             onClick = onTestGemini,
@@ -298,7 +324,7 @@ fun SettingsTab(
                             shape = RoundedCornerShape(10.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
                         ) {
-                            Text("Test Gemini", color = AuraColors.DeepSpace, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text("Test Model", color = AuraColors.DeepSpace, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
                         if (geminiStatus.isNotBlank()) {
                             Spacer(Modifier.width(8.dp))

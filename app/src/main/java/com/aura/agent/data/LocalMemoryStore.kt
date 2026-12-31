@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import com.aura.agent.model.AgentSettings
 import com.aura.agent.model.AvatarStyle
+import com.aura.agent.model.CloudAiModel
 import com.aura.agent.model.GeminiVoice
 import com.aura.agent.model.NoteItem
 import com.aura.agent.model.VoiceLanguage
@@ -23,6 +24,9 @@ class LocalMemoryStore(private val context: Context) {
         val avatarName = prefs.getString("avatar_style", AvatarStyle.PHOTOREALISTIC.name) ?: AvatarStyle.PHOTOREALISTIC.name
         val avatarStyle = runCatching { AvatarStyle.valueOf(avatarName) }.getOrDefault(AvatarStyle.PHOTOREALISTIC)
 
+        val cloudName = prefs.getString("cloud_model", CloudAiModel.GEMMA_4_26B.name) ?: CloudAiModel.GEMMA_4_26B.name
+        val cloudModel = runCatching { CloudAiModel.valueOf(cloudName) }.getOrDefault(CloudAiModel.GEMMA_4_26B)
+
         val gVoiceName = prefs.getString("gemini_voice", GeminiVoice.CHARON.name) ?: GeminiVoice.CHARON.name
         val geminiVoice = runCatching { GeminiVoice.valueOf(gVoiceName) }.getOrDefault(GeminiVoice.CHARON)
 
@@ -40,10 +44,11 @@ class LocalMemoryStore(private val context: Context) {
             referencePhotoPath = validPhoto,
             selectedLocalVoiceName = prefs.getString("local_voice_name", null),
             geminiApiKey = prefs.getString("gemini_api_key", "") ?: "",
+            cloudModel = cloudModel,
             useGeminiTts = prefs.getBoolean("use_gemini_tts", false),
             geminiVoice = geminiVoice,
             ollamaUrl = prefs.getString("ollama_url", "http://127.0.0.1:11434") ?: "http://127.0.0.1:11434",
-            ollamaModel = prefs.getString("ollama_model", "llama3.2") ?: "llama3.2",
+            ollamaModel = prefs.getString("ollama_model", "gemma3:4b") ?: "gemma3:4b",
             customMasterPrompt = prefs.getString("custom_master_prompt", "") ?: ""
         )
     }
@@ -60,10 +65,11 @@ class LocalMemoryStore(private val context: Context) {
             .putString("reference_photo_path", settings.referencePhotoPath)
             .putString("local_voice_name", settings.selectedLocalVoiceName)
             .putString("gemini_api_key", settings.geminiApiKey.trim())
+            .putString("cloud_model", settings.cloudModel.name)
             .putBoolean("use_gemini_tts", settings.useGeminiTts)
             .putString("gemini_voice", settings.geminiVoice.name)
             .putString("ollama_url", settings.ollamaUrl.trim())
-            .putString("ollama_model", settings.ollamaModel.trim().ifEmpty { "llama3.2" })
+            .putString("ollama_model", settings.ollamaModel.trim().ifEmpty { "gemma3:4b" })
             .putString("custom_master_prompt", settings.customMasterPrompt)
             .apply()
     }
